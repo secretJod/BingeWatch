@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16131c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>BingeWatch</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<section id="landing" class="landing hidden">
+  <h1>Binge<span>Watch</span></h1>
+  <p class="sub">Watch together, in sync, from any device.</p>
+  <label>Your name<input id="nameInput" maxlength="24" autocomplete="nickname" placeholder="e.g. Sam"></label>
+  <button id="createBtn" class="btn primary">Create room</button>
+  <div class="row">
+    <input id="codeInput" maxlength="6" placeholder="CODE" autocapitalize="characters" autocomplete="off">
+    <button id="joinBtn" class="btn">Join with code</button>
+  </div>
+  <p id="landingErr" class="err"></p>
+</section>
+
+<section id="room" class="room hidden">
+  <header class="topbar">
+    <a href="/" class="logo">B<span>W</span></a>
+    <span id="roomCode" class="code"></span>
+    <span id="connStatus" class="conn">connecting</span>
+    <button id="shareBtn" class="btn small">Share link</button>
+    <button id="cinemaBtn" class="btn small">⛶ Cinema</button>
+    <button id="endBtn" class="btn small" title="Stop for everyone and wipe all room data">End movie &amp; wipe</button>
+    <button id="forgetBtn" class="btn small" title="Remove your saved name from this device">Forget me</button>
+    <button id="chatToggle" class="btn small mobile-only">Chat <span id="unread" class="badge hidden">0</span></button>
+  </header>
+
+  <main class="stage">
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-mode="movie">Movie</button>
+      <button class="tab" data-mode="file">Local file</button>
+      <button class="tab" data-mode="youtube">YouTube</button>
+      <button class="tab" data-mode="other">Other app</button>
+    </nav>
+
+    <div class="pane" data-pane="movie">
+      <div class="playerbox"><video id="hlsVideo" playsinline webkit-playsinline controls preload="auto"></video>
+        <span id="qBadge" class="qbadge hidden">auto</span></div>
+      <div class="row movie-row">
+        <label class="btn primary filebtn">Upload from this device<input id="uploadInput" type="file" accept="video/*"></label>
+        <button id="macListBtn" class="btn">Pick from Mac</button>
+        <select id="qSelect" class="hidden" aria-label="Quality"><option value="-1">Auto quality</option></select>
+      </div>
+      <div id="upBox" class="hidden"><progress id="upBar" max="1" value="0"></progress> <span id="upText"></span>
+        <button id="upCancel" class="btn small">Cancel</button></div>
+      <ul id="macList" class="maclist hidden"></ul>
+      <p id="movieStatus" class="hint"></p>
+      <p class="hint">One person uploads the movie (upload over Wi-Fi is fastest) or picks one already on the Mac — then everyone streams it in the best quality their connection allows.</p>
+      <p id="movieWarn" class="warn hidden"></p>
+    </div>
+
+    <div class="pane hidden" data-pane="file">
+      <div class="playerbox"><video id="video" playsinline webkit-playsinline controls preload="metadata"></video></div>
+      <label class="btn filebtn">Choose video file<input id="fileInput" type="file" accept="video/*"></label>
+      <button id="shareFileBtn" class="btn primary hidden">Share it with the room (they don't need the file)</button>
+      <button id="stopShareBtn" class="btn hidden">Stop sharing</button>
+      <p id="shareStatus" class="warn hidden"></p>
+      <p id="bufInfo" class="hint hidden"></p>
+      <p class="hint">Everyone picks the same file on their own device — or one person taps <b>Share</b> and streams it to the room. Nothing is stored on the server.</p>
+      <p id="fileWarn" class="warn hidden"></p>
+    </div>
+
+    <div class="pane hidden" data-pane="youtube">
+      <div class="playerbox"><div id="ytPlayer"></div></div>
+      <div class="row">
+        <input id="ytUrl" placeholder="Paste YouTube link" inputmode="url">
+        <button id="ytLoad" class="btn primary">Load</button>
+      </div>
+    </div>
+
+    <div class="pane hidden" data-pane="other">
+      <div class="explain">
+        <h3>Watching in Netflix, Prime or another app?</h3>
+        <p>We can't control other apps. Instead: everyone opens the same title, pauses at the start (or the same spot), then someone taps <b>Sync start</b>. Press play in your app when the countdown hits <b>GO</b>.</p>
+        <p>Drifted apart? Share where you are and adjust by hand.</p>
+      </div>
+      <div class="row">
+        <button id="cdBtn" class="btn primary big">Sync start (3-2-1)</button>
+      </div>
+      <div class="row">
+        <input id="posInput" placeholder="mm:ss or h:mm:ss" inputmode="numeric">
+        <button id="posBtn" class="btn">Share "I'm at"</button>
+      </div>
+    </div>
+
+    <div class="reactions">
+      <button data-emoji="😂">😂</button><button data-emoji="😍">😍</button><button data-emoji="😱">😱</button>
+      <button data-emoji="👏">👏</button><button data-emoji="🔥">🔥</button><button data-emoji="😭">😭</button>
+    </div>
+    <div class="fabs">
+      <button id="fabReact" class="fab" aria-label="Reactions">😊</button>
+      <button id="fabChat" class="fab" aria-label="Chat">💬<span id="fabUnread" class="badge hidden">0</span></button>
+      <button id="fabCine" class="fab" aria-label="Cinema">⛶</button>
+    </div>
+    <div id="bubbles" class="bubbles"></div>
+    <div class="members"><h4>Watching</h4><ul id="memberList"></ul></div>
+  </main>
+
+  <aside id="chatPanel" class="chat">
+    <div class="chat-head"><span>Chat</span><button id="chatClose" class="btn small mobile-only">Close</button></div>
+    <ul id="chatLog"></ul>
+    <form id="chatForm"><input id="chatInput" maxlength="500" placeholder="Say something" autocomplete="off"><button class="btn primary">Send</button></form>
+  </aside>
+<div id="countdown" class="overlay hidden"><div id="cdNum"></div></div>
+<div id="floaters"></div>
+<div id="toast" class="toast hidden"></div>
+</section>
+
+<script src="/vendor/hls.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

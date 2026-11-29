@@ -1,0 +1,773 @@
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var path = location.pathname.match(/^\/r\/([A-Za-z2-9]{6})\/?$/);
+  var ROOM = path ? path[1].toUpperCase() : null;
+  var myName = localStorage.getItem('bw_name') || '';
+
+  function toast(msg) { var t = $('toast'); t.textContent = msg; t.classList.remove('hidden'); clearTimeout(toast.h); toast.h = setTimeout(function () { t.classList.add('hidden'); }, 3000); }
+  function fmt(s) { s = Math.max(0, Math.floor(s || 0)); var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); }
+  function parseTime(str) { var p = String(str).trim().split(':').map(Number); if (!p.length || p.some(isNaN)) return null; var t = 0; p.forEach(function (v) { t = t * 60 + v; }); return t; }
+
+  // ---------- Landing ----------
+  function showLanding(nameOnly) {
+    $('landing').classList.remove('hidden');
+    $('nameInput').value = myName;
+    if (nameOnly) { $('createBtn').classList.add('hidden'); $('codeInput').value = ROOM; $('codeInput').disabled = true; $('joinBtn').textContent = 'Join room'; }
+    function needName() { var n = $('nameInput').value.trim(); if (!n) { $('landingErr').textContent = 'Enter your name first'; return null; } myName = n.slice(0, 24); localStorage.setItem('bw_name', myName); return myName; }
+    $('createBtn').onclick = function () {
+      if (!needName()) return;
+      fetch('/api/rooms', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) { location.href = '/r/' + j.room; })
+        .catch(function () { $('landingErr').textContent = 'Could not create room'; });
+    };
+    ['nameInput', 'codeInput'].forEach(function (id) {
+      $(id).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); (nameOnly || id === 'codeInput' ? $('joinBtn') : $('createBtn')).click(); } });
+    });
+    $('joinBtn').onclick = function () {
+      if (!needName()) return;
+      var c = $('codeInput').value.trim().toUpperCase();
+      if (!/^[A-Z2-9]{6}$/.test(c)) { $('landingErr').textContent = 'Room code is 6 letters/numbers'; return; }
+      if (c === ROOM) { $('landing').classList.add('hidden'); startRoom(); } else location.href = '/r/' + c;
+    };
+  }
+
+  if (!ROOM) return showLanding(false);
+  if (!myName) return showLanding(true);
+  startRoom();
+
+  function startRoom() {
+    $('room').classList.remove('hidden');
+    $('roomCode').textContent = ROOM;
+
+    // ---------- State ----------
+    var ws = null, me = null, members = [], offset = 0, bestRtt = Infinity;
+    var roomState = null;   // {playing,t,rate,at}
+    var roomMedia = null;   // {kind,id,name,duration}
+    var mode = 'movie', suppressUntil = 0, retry = 0, peerPos = {}, unread = 0;
+    var localFileId = null, nudging = false;
+    var myToken = null, localFile = null;
+    var hosting = null;      // {fileId, file} when this device serves the movie
+    var viewing = null;      // {fileId, name, url} when streaming someone else's share
+    var sharedHostName = null, wakeLock = null;
+
+    function serverNow() { return Date.now() + offset; }
+    function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
+    function suppress(ms) { suppressUntil = Date.now() + (ms || 300); }
+    function suppressed() { return Date.now() < suppressUntil; }
+    function expected(st) { st = st || roomState; if (!st) return null; return st.playing ? st.t + (serverNow() - st.at) / 1000 * (st.rate || 1) : st.t; }
+
+    // ---------- Players ----------
+    var video = $('video');
+    var filePlayer = {
+      ready: function () { return !!video.src && video.readyState >= 1; },
+      time: function () { return video.currentTime; },
+      playing: function () { return !video.paused && !video.ended; },
+      play: function () { var p = video.play(); if (p && p.catch) p.catch(function () { toast('Tap play to start (browser blocked autoplay)'); }); },
+      pause: function () { video.pause(); },
+      seek: function (t) { video.currentTime = t; },
+      rate: function (r) { if (r == null) return video.playbackRate; video.playbackRate = r; },
+      duration: function () { return video.duration; }
+    };
+    var yt = null, ytReady = false, ytApiLoaded = false, ytPending = null, ytLastT = 0, ytLastWall = 0;
+    var ytPlayer = {
+      ready: function () { return ytReady && yt && yt.getVideoData && !!yt.getVideoData().video_id; },
+      time: function () { return yt.getCurrentTime(); },
+      playing: function () { return yt.getPlayerState() === 1; },
+      play: function () { yt.playVideo(); },
+      pause: function () { yt.pauseVideo(); },
+      seek: function (t) { yt.seekTo(t, true); ytLastT = t; ytLastWall = Date.now(); },
+      rate: function (r) { if (r == null) return yt.getPlaybackRate(); yt.setPlaybackRate(r); },
+      duration: function () { return yt.getDuration(); }
+    };
+    function player() { if (mode === 'movie') return moviePlayer; if (mode === 'file') return filePlayer; if (mode === 'youtube') return ytPlayer; return null; }
+
+    function applyState(st) {
+      var p = player(); if (!p || !p.ready()) return;
+      var exp = expected(st), rate = st.rate || 1;
+      if (Math.abs(p.time() - exp) > 0.5) { suppress(400); p.seek(exp); }
+      if ((mode === 'file' || mode === 'movie') && p.rate() !== rate) { suppress(400); try { p.rate(rate); } catch (e) {} }
+      else if (mode === 'youtube' && Math.abs(p.rate() - rate) > 0.01) { suppress(400); p.rate(rate); }
+      if (st.playing && !p.playing()) { suppress(400); p.play(); }
+      if (!st.playing && p.playing()) { suppress(400); p.pause(); }
+    }
+    function sendControl(action) {
+      var p = player(); if (!p || !p.ready() || suppressed()) return;
+      var r = nudging ? (roomState && roomState.rate) || 1 : p.rate();
+      var t = p.time();
+      send({ type: 'control', action: action, t: t, rate: r });
+      // optimistic local state so drift logic does not fight the user before server echo
+      roomState = { playing: action === 'play' ? true : action === 'pause' ? false : p.playing(), t: t, rate: r, at: serverNow() };
+    }
+
+    // file events
+    video.addEventListener('play', function () { sendControl('play'); });
+    video.addEventListener('pause', function () { if (!video.ended) sendControl('pause'); });
+    video.addEventListener('seeked', function () { sendControl('seek'); });
+    video.addEventListener('ratechange', function () { if (!nudging) sendControl('rate'); });
+    video.addEventListener('loadedmetadata', function () {
+      if (mode !== 'file') return;
+      checkFileMatch();
+      if (roomState && roomMedia && ((roomMedia.kind === 'file' && roomMedia.id === localFileId) ||
+          (roomMedia.kind === 'shared' && ((viewing && roomMedia.id === viewing.fileId) || (hosting && roomMedia.id === hosting.fileId))))) applyState(roomState);
+    });
+    $('fileInput').addEventListener('change', function () {
+      var f = this.files && this.files[0]; if (!f) return;
+      if (hosting) stopSharing();
+      viewing = null; hideShareStatus();
+      if (video.src && video.src.indexOf('blob:') === 0) URL.revokeObjectURL(video.src);
+      localFile = f; $('shareFileBtn').classList.remove('hidden');
+      video.preload = 'metadata';
+      localFileId = f.name + '|' + f.size;
+      video.src = URL.createObjectURL(f);
+      video.load();
+      video.addEventListener('loadedmetadata', function once() {
+        video.removeEventListener('loadedmetadata', once);
+        if (!roomMedia || roomMedia.kind !== 'file' || roomMedia.id !== localFileId) {
+          var sameName = roomMedia && roomMedia.kind === 'file' && roomMedia.name === f.name;
+          if (!sameName) send({ type: 'media', kind: 'file', id: localFileId, name: f.name, duration: video.duration });
+        }
+        checkFileMatch();
+      });
+    });
+    function checkFileMatch() {
+      var w = $('fileWarn');
+      if (viewing || hosting) { w.classList.add('hidden'); return; }
+      if (!roomMedia || roomMedia.kind !== 'file') { w.classList.add('hidden'); return; }
+      if (!localFileId) { w.textContent = 'Room is watching "' + roomMedia.name + '". Choose the same file on this device.'; w.classList.remove('hidden'); return; }
+      var msgs = [];
+      if (roomMedia.id !== localFileId) msgs.push('Your file differs from the room file "' + roomMedia.name + '".');
+      if (roomMedia.duration && video.duration && Math.abs(roomMedia.duration - video.duration) > 1) msgs.push('Duration differs (' + fmt(video.duration) + ' vs ' + fmt(roomMedia.duration) + ').');
+      if (msgs.length) { w.textContent = msgs.join(' ') + ' Sync may be off.'; w.classList.remove('hidden'); } else w.classList.add('hidden');
+    }
+
+    // ---------- Share my movie (v2 relay) ----------
+    function randId(n) { var a = 'abcdefghijkmnpqrstuvwxyz23456789', o = '', r = new Uint8Array(n); (window.crypto || window.msCrypto).getRandomValues(r); for (var i = 0; i < n; i++) o += a[r[i] % a.length]; return o; }
+    function showShareStatus(msg) { var e = $('shareStatus'); e.textContent = msg; e.classList.remove('hidden'); }
+    function hideShareStatus() { $('shareStatus').classList.add('hidden'); $('bufInfo').classList.add('hidden'); }
+    function requestWake() {
+      if (!hosting || !('wakeLock' in navigator) || wakeLock) return;
+      navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; l.addEventListener('release', function () { wakeLock = null; }); }, function () {});
+    }
+    function releaseWake() { if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; } }
+    function announceShare() {
+      if (!hosting) return;
+      var f = hosting.file, d = isFinite(video.duration) ? video.duration : 0;
+      send({ type: 'share-file', fileId: hosting.fileId, name: f.name, size: f.size, mime: f.type || 'video/mp4', duration: d });
+      send({ type: 'media', kind: 'shared', id: hosting.fileId, name: f.name, duration: d });
+    }
+    function startSharing() {
+      if (!localFile) return toast('Choose a video file first');
+      if (!ws || ws.readyState !== 1) return toast('Not connected yet');
+      hosting = { fileId: randId(12), file: localFile };
+      $('shareFileBtn').classList.add('hidden'); $('stopShareBtn').classList.remove('hidden');
+      showShareStatus('Keep this screen open — your phone is serving the movie.');
+      checkFileMatch(); requestWake(); announceShare();
+    }
+    function stopSharing() {
+      if (!hosting) return;
+      hosting = null; send({ type: 'unshare-file' }); releaseWake();
+      $('stopShareBtn').classList.add('hidden'); if (localFile) $('shareFileBtn').classList.remove('hidden');
+      hideShareStatus();
+    }
+    $('shareFileBtn').onclick = startSharing;
+    $('stopShareBtn').onclick = stopSharing;
+    var chunkQ = [], chunkActive = 0, CHUNK_CONC = 4;
+    function serveChunk(m) { chunkQ.push(m); pumpChunks(); }
+    function pumpChunks() {
+      while (chunkActive < CHUNK_CONC && chunkQ.length) {
+        chunkActive++;
+        var p = serveChunkNow(chunkQ.shift());
+        (p && p.then ? p : Promise.resolve()).then(done, done);
+      }
+      function done() { chunkActive--; pumpChunks(); }
+    }
+    function serveChunkNow(m) {
+      if (!hosting) return;
+      var f = hosting.file, start = Math.max(0, m.start | 0), end = Math.min(f.size - 1, m.end);
+      var blob = end >= start ? f.slice(start, end + 1) : new Blob([]);
+      var read = blob.arrayBuffer ? blob.arrayBuffer() : new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsArrayBuffer(blob); });
+      return read.then(function (buf) {
+        var out = new Uint8Array(4 + buf.byteLength);
+        new DataView(out.buffer).setUint32(0, m.reqId >>> 0, false);
+        out.set(new Uint8Array(buf), 4);
+        if (ws && ws.readyState === 1) ws.send(out.buffer);
+      }, function () {});
+    }
+    function onSharedFile(m) {
+      if (!m || !m.fileId) {
+        if (viewing) {
+          viewing = null; suppress(400); video.pause();
+          showShareStatus('Stream ended — the host stopped sharing or left.');
+          $('bufInfo').classList.add('hidden');
+        }
+        return;
+      }
+      if (hosting && m.fileId === hosting.fileId) return;
+      if (!m.url) m.url = '/stream/' + ROOM + '/' + m.fileId;
+      if (hosting) { hosting = null; releaseWake(); $('stopShareBtn').classList.add('hidden'); if (localFile) $('shareFileBtn').classList.remove('hidden'); }
+      if (viewing && viewing.fileId === m.fileId && video.src) return;
+      if (m.hostName) sharedHostName = m.hostName; else if (m.hostId) sharedHostName = memberName(m.hostId);
+      viewing = { fileId: m.fileId, name: m.name, url: m.url };
+      if (mode !== 'file') setMode('file');
+      if (video.src && video.src.indexOf('blob:') === 0) URL.revokeObjectURL(video.src);
+      localFileId = null; checkFileMatch();
+      video.preload = 'auto';
+      video.src = m.url + (m.url.indexOf('?') < 0 ? '?' : '&') + 'k=' + encodeURIComponent(myToken || '');
+      video.load();
+      showShareStatus('Streaming "' + (m.name || 'movie') + '" from ' + (sharedHostName || 'the host') + "'s phone");
+    }
+    setInterval(function () {
+      var b = $('bufInfo');
+      if (!viewing || !video.src) { b.classList.add('hidden'); return; }
+      var t = video.currentTime, ahead = 0, r = video.buffered;
+      for (var i = 0; i < r.length; i++) if (r.start(i) <= t + 0.5 && r.end(i) > t) ahead = r.end(i) - t;
+      lastAhead = ahead;
+      b.textContent = 'Buffered ahead: ' + Math.round(ahead) + 's' + (bufPaused ? ' — buffering, room paused…' : ahead < 5 && !video.paused ? ' (loading…)' : '');
+      b.classList.remove('hidden');
+      // v2.2 buffering auto-pause/resume: keep the room together instead of stuttering
+      var dur = video.duration, nearEnd = dur && isFinite(dur) && t + ahead >= dur - 0.5;
+      if (!bufPaused && roomState && roomState.playing && ahead < 2 && !nearEnd && video.readyState >= 1) {
+        bufPaused = true; send({ type: 'control', action: 'pause', t: t, rate: video.playbackRate });
+        roomState = { playing: false, t: t, rate: video.playbackRate, at: serverNow() };
+        suppress(400); video.pause(); toast('Buffering… paused the room for you');
+        send({ type: 'chat', text: '⏳ Buffering for ' + myName + '…' });
+      } else if (bufPaused && (ahead >= 8 || nearEnd)) {
+        bufPaused = false;
+        if (roomState && !roomState.playing) {
+          send({ type: 'control', action: 'play', t: video.currentTime, rate: video.playbackRate });
+          suppress(400); filePlayer.play();
+        }
+      }
+    }, 1000);
+    var lastAhead = 0, bufPaused = false;
+    function bufAhead() { return viewing ? Math.round(lastAhead * 10) / 10 : undefined; }
+    video.addEventListener('error', function () {
+      if (!video.src) return;
+      var name = (viewing && viewing.name) || (localFile && localFile.name) || '';
+      var ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      var w = $('fileWarn');
+      w.textContent = 'This video can\'t play on this device' + (/\.(mkv|avi|wmv)$/i.test(name) || ios ? ' (MKV/HEVC often fail on iPhone)' : '') + '. Try an MP4 (H.264/AAC) file.';
+      w.classList.remove('hidden');
+    });
+
+    // YouTube
+    function ytId(u) {
+      u = u.trim(); if (/^[\w-]{11}$/.test(u)) return u;
+      var m = u.match(/(?:youtu\.be\/|v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})/); return m ? m[1] : null;
+    }
+    function loadYtApi(cb) {
+      if (window.YT && window.YT.Player) return cb();
+      ytPending = cb;
+      if (ytApiLoaded) return; ytApiLoaded = true;
+      window.onYouTubeIframeAPIReady = function () { var c = ytPending; ytPending = null; if (c) c(); };
+      var s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(s);
+    }
+    function ytLoad(id) {
+      loadYtApi(function () {
+        if (yt) { if (yt.getVideoData && yt.getVideoData().video_id === id) return; ytLastWall = 0; yt.cueVideoById(id); return; }
+        yt = new YT.Player('ytPlayer', {
+          videoId: id, playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
+          events: {
+            onReady: function () { ytReady = true; if (roomState && mode === 'youtube') applyState(roomState); },
+            onStateChange: function (e) {
+              if (mode !== 'youtube') return;
+              if (e.data === 1) { if (!roomState || !roomState.playing || Math.abs(yt.getCurrentTime() - expected()) > 1) sendControl('play'); }
+              else if (e.data === 2) { if (!roomState || roomState.playing) sendControl('pause'); }
+              else if (e.data === 5 && roomState) applyState(roomState);
+              ytLastT = yt.getCurrentTime(); ytLastWall = Date.now();
+            },
+            onPlaybackRateChange: function () { if (!nudging) sendControl('rate'); }
+          }
+        });
+      });
+    }
+    $('ytLoad').onclick = function () {
+      var id = ytId($('ytUrl').value); if (!id) return toast('Not a YouTube link');
+      send({ type: 'media', kind: 'youtube', id: id, name: 'YouTube ' + id, duration: 0 });
+      ytLoad(id);
+    };
+    // YT has no seek event: detect jumps by polling
+    setInterval(function () {
+      if (mode !== 'youtube' || !ytPlayer.ready()) return;
+      var t = yt.getCurrentTime(), now = Date.now();
+      if (ytLastWall) {
+        var predicted = ytPlayer.playing() ? ytLastT + (now - ytLastWall) / 1000 * yt.getPlaybackRate() : ytLastT;
+        if (Math.abs(t - predicted) > 1.5 && !suppressed()) sendControl('seek');
+      }
+      ytLastT = t; ytLastWall = now;
+    }, 500);
+
+    // ---------- v3 Movie: Mac-hosted HLS ----------
+    var hv = $('hlsVideo'), hls = null, hlsId = null, mvBufPaused = false, mvAhead = 0;
+    var mvStats = { loadAt: 0, ttff: undefined, seekAt: 0, seekMs: undefined, stalls: 0 };
+    var IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    var moviePlayer = {
+      ready: function () { return !!hlsId && hv.readyState >= 1; },
+      time: function () { return hv.currentTime; },
+      playing: function () { return !hv.paused && !hv.ended; },
+      play: function () { var p = hv.play(); if (p && p.catch) p.catch(function () { toast('Tap play to start (browser blocked autoplay)'); }); },
+      pause: function () { hv.pause(); },
+      seek: function (t) { mvStats.seekAt = performance.now(); hv.currentTime = t; },
+      rate: function (r) { if (r == null) return hv.playbackRate; hv.playbackRate = r; },
+      duration: function () { return hv.duration; }
+    };
+    function mvStatus(t) { $('movieStatus').textContent = t || ''; }
+    function mvWarn(t) { var w = $('movieWarn'); w.textContent = t || ''; w.classList.toggle('hidden', !t); }
+    function authHeaders(json) { var h = { 'X-Member-Token': myToken || '' }; if (json) h['Content-Type'] = 'application/json'; return h; }
+    function apiBase() { return '/api/rooms/' + ROOM; }
+    hv.addEventListener('play', function () { if (mode === 'movie') sendControl('play'); });
+    hv.addEventListener('pause', function () { if (mode === 'movie' && !hv.ended) sendControl('pause'); });
+    hv.addEventListener('seeked', function () { if (mode === 'movie') sendControl('seek'); });
+    hv.addEventListener('ratechange', function () { if (mode === 'movie' && !nudging) sendControl('rate'); });
+    hv.addEventListener('loadedmetadata', function () {
+      // late join: jump to where the room is before playing (e.g. joins at 1:20:00)
+      if (mode === 'movie' && roomState && roomMedia && roomMedia.kind === 'hls' && roomMedia.id === hlsId) applyState(roomState);
+      if (!hls) setBadge(hv.videoHeight ? hv.videoHeight + 'p' : 'auto');
+    });
+    hv.addEventListener('playing', function () {
+      var now = performance.now();
+      if (mvStats.ttff === undefined && mvStats.loadAt) mvStats.ttff = Math.round(now - mvStats.loadAt);
+      if (mvStats.seekAt) { mvStats.seekMs = Math.round(now - mvStats.seekAt); mvStats.seekAt = 0; }
+    });
+    hv.addEventListener('waiting', function () { if (!hv.seeking && mvStats.ttff !== undefined) mvStats.stalls++; });
+    hv.addEventListener('resize', function () { if (!hls && hv.videoHeight) setBadge(hv.videoHeight + 'p'); });
+    hv.addEventListener('error', function () { if (hlsId && !hls) mvWarn('This movie could not play on this device.'); });
+    function setBadge(txt) { var b = $('qBadge'); b.textContent = txt; b.classList.remove('hidden'); }
+    function destroyHls() {
+      if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
+      try { hv.pause(); hv.removeAttribute('src'); hv.load(); } catch (e) {}
+      hlsId = null; mvBufPaused = false; $('qBadge').classList.add('hidden');
+      var q = $('qSelect'); q.classList.add('hidden'); q.length = 1;
+    }
+    function loadHls(m) {
+      if (hlsId === m.id && (hls || hv.src)) return;
+      destroyHls(); mvWarn('');
+      hlsId = m.id;
+      mvStats = { loadAt: performance.now(), ttff: undefined, seekAt: 0, seekMs: undefined, stalls: 0 };
+      var url = (m.url || '') + ((m.url || '').indexOf('?') < 0 ? '?' : '&') + 'k=' + encodeURIComponent(myToken || '');
+      var start = roomState ? Math.max(0, expected() || 0) : 0;
+      mvStatus('Now showing "' + (m.name || 'movie') + '"');
+      var native = hv.canPlayType('application/vnd.apple.mpegurl');
+      if ((IOS && native) || !(window.Hls && Hls.isSupported())) {
+        if (!native) return mvWarn('This browser cannot play HLS streams.');
+        hv.preload = 'auto'; hv.src = url; hv.load();
+        setBadge('auto'); return;
+      }
+      hls = new Hls({
+        maxBufferLength: 120, maxMaxBufferLength: 300, backBufferLength: 300,
+        startLevel: 0,            // fast start at 360p; ABR (auto) climbs from there
+        startPosition: start,     // late join lands at the room's position
+        capLevelToPlayerSize: false, enableWorker: true
+      });
+      hls.on(Hls.Events.MANIFEST_PARSED, function (e, d) {
+        var q = $('qSelect'); q.length = 1;
+        d.levels.forEach(function (l, i) { var o = document.createElement('option'); o.value = i; o.textContent = l.height + 'p'; q.appendChild(o); });
+        q.value = '-1'; q.classList.toggle('hidden', d.levels.length < 2);
+      });
+      hls.on(Hls.Events.LEVEL_SWITCHED, function (e, d) {
+        var l = hls && hls.levels[d.level]; if (!l) return;
+        setBadge(l.height + 'p' + (hls.autoLevelEnabled ? ' · auto' : ''));
+      });
+      hls.on(Hls.Events.ERROR, function (e, d) {
+        if (!d.fatal || !hls) return;
+        if (d.type === Hls.ErrorTypes.NETWORK_ERROR) { mvStatus('Network hiccup — retrying…'); hls.startLoad(); }
+        else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        else { mvWarn('Playback failed. Try reloading the page.'); destroyHls(); }
+      });
+      hls.loadSource(url); hls.attachMedia(hv);
+    }
+    $('qSelect').onchange = function () {
+      if (!hls) return; var v = Number(this.value);
+      hls.currentLevel = v;  // -1 = auto ABR
+      if (v < 0) setBadge('auto'); else setBadge(hls.levels[v].height + 'p');
+    };
+    function mvSample() {
+      if (mode !== 'movie' || !hlsId) return {};
+      return { buf: Math.round(mvAhead * 10) / 10, timeToFirstFrameMs: mvStats.ttff, seekToPlayMs: mvStats.seekMs, stallCount: mvStats.stalls };
+    }
+    // v2.2 buffering auto-pause applies to the HLS stream too
+    setInterval(function () {
+      if (mode !== 'movie' || !hlsId || hv.readyState < 1) return;
+      var t = hv.currentTime, ahead = 0, r = hv.buffered;
+      for (var i = 0; i < r.length; i++) if (r.start(i) <= t + 0.5 && r.end(i) > t) ahead = r.end(i) - t;
+      mvAhead = ahead;
+      var dur = hv.duration, nearEnd = dur && isFinite(dur) && t + ahead >= dur - 0.5;
+      if (!mvBufPaused && roomState && roomState.playing && ahead < 2 && !nearEnd && !hv.seeking) {
+        mvBufPaused = true; send({ type: 'control', action: 'pause', t: t, rate: hv.playbackRate });
+        roomState = { playing: false, t: t, rate: hv.playbackRate, at: serverNow() };
+        suppress(400); hv.pause(); mvStatus('Buffering… paused the room for you');
+        send({ type: 'chat', text: '⏳ Buffering for ' + myName + '…' });
+      } else if (mvBufPaused && (ahead >= 8 || nearEnd)) {
+        mvBufPaused = false; mvStatus('');
+        if (roomState && !roomState.playing) {
+          send({ type: 'control', action: 'play', t: hv.currentTime, rate: hv.playbackRate });
+          roomState = { playing: true, t: hv.currentTime, rate: hv.playbackRate, at: serverNow() };
+          suppress(400); moviePlayer.play();
+        }
+      }
+    }, 1000);
+
+    // Pick from Mac
+    $('macListBtn').onclick = function () {
+      var ul = $('macList');
+      if (!ul.classList.contains('hidden')) { ul.classList.add('hidden'); return; }
+      fetch(apiBase() + '/movies', { headers: authHeaders(), cache: 'no-store' }).then(function (r) { if (!r.ok) throw r; return r.json(); }).then(function (j) {
+        ul.innerHTML = '';
+        if (!j.movies.length) { var li = document.createElement('li'); li.className = 'hint'; li.textContent = 'No movies in the Mac folder yet.'; ul.appendChild(li); }
+        j.movies.forEach(function (name) {
+          var li = document.createElement('li'), b = document.createElement('button'); b.className = 'btn'; b.textContent = name;
+          b.onclick = function () { ul.classList.add('hidden'); pickMac(name); };
+          li.appendChild(b); ul.appendChild(li);
+        });
+        ul.classList.remove('hidden');
+      }).catch(function () { toast('Could not list Mac movies'); });
+    };
+    function pickMac(name) {
+      mvStatus('Preparing "' + name + '"…');
+      fetch(apiBase() + '/movies', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ name: name }), cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw r; return r.json(); })
+        .then(function (j) { if (j.media) onMedia(j.media); })
+        .catch(function (r) { mvStatus(''); toast(r && r.status === 422 ? 'That file is not a playable video' : r && r.status === 503 ? 'ffmpeg missing on the Mac' : 'Could not start that movie'); });
+    }
+
+    // Upload from this device (resumable, 8 MiB parts)
+    var upload = null; // {file, id, cancelled}
+    $('uploadInput').addEventListener('change', function () {
+      var f = this.files && this.files[0]; this.value = ''; if (!f) return;
+      if (upload) upload.cancelled = true;
+      startUpload(f);
+    });
+    $('upCancel').onclick = function () { if (upload) { upload.cancelled = true; (upload.xhrs || []).forEach(function (x) { try { x.abort(); } catch (e) {} }); } upload = null; $('upBox').classList.add('hidden'); mvStatus('Upload cancelled'); };
+    function upUi(done, total, note) {
+      $('upBox').classList.remove('hidden'); $('upBar').value = total ? done / total : 0;
+      $('upText').textContent = Math.floor(total ? done / total * 100 : 0) + '% of ' + (total / 1048576).toFixed(0) + ' MB' + (note ? ' — ' + note : '');
+    }
+    function startUpload(f, prevId) {
+      var u = upload = { file: f, id: prevId, cancelled: false, tries: 0 };
+      upUi(0, f.size, 'starting (upload over Wi-Fi is fastest)');
+      var body = { name: f.name, size: f.size }; if (prevId) body.uploadId = prevId;
+      fetch(apiBase() + '/upload', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body), cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw r; return r.json(); })
+        .then(function (st) { u.id = st.uploadId; runParts(u, st); })
+        .catch(function (r) { if (u.cancelled) return; retryUpload(u, r && r.status === 507 ? 'Not enough space on the Mac' : null); });
+    }
+    function retryUpload(u, fatal) {
+      if (u.cancelled) return;
+      if (fatal || ++u.tries > 8) { upload = null; $('upBox').classList.add('hidden'); return toast(fatal || 'Upload failed — pick the file again to resume'); }
+      upUi(Number($('upBar').value) * u.file.size, u.file.size, 'connection lost, resuming…');
+      setTimeout(function () { if (!u.cancelled && upload === u) startUpload(u.file, u.id); }, Math.min(15000, 1000 * Math.pow(2, u.tries)));
+    }
+    function runParts(u, st) {
+      var have = {}; st.received.forEach(function (n) { have[n] = 1; });
+      var todo = []; for (var n = 0; n < st.parts; n++) if (!have[n]) todo.push(n);
+      var partSize = st.partSize, inflight = {}, doneBytes = st.received.length * partSize, failed = false, active = 0;
+      if (st.media) return uploadDone(u, st.media);
+      function progress() { var b = doneBytes; for (var k in inflight) b += inflight[k]; upUi(Math.min(b, u.file.size), u.file.size); }
+      function next() {
+        if (u.cancelled || failed) return;
+        if (!todo.length) { if (!active) mvStatus('Upload finished — preparing stream…'); return; }
+        var n = todo.shift(); active++;
+        var xhr = new XMLHttpRequest();
+        xhr.open('PUT', apiBase() + '/upload/' + encodeURIComponent(u.id) + '?part=' + n);
+        xhr.setRequestHeader('X-Member-Token', myToken || '');
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.upload.onprogress = function (e) { inflight[n] = e.loaded; progress(); };
+        xhr.onload = function () {
+          active--; delete inflight[n];
+          if (xhr.status !== 200) { if (xhr.status === 409) { todo.push(n); return setTimeout(next, 500); } failed = true; return retryUpload(u); }
+          doneBytes += Math.min(partSize, u.file.size - n * partSize); progress(); u.tries = 0;
+          var j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
+          if (j && j.media) return uploadDone(u, j.media);
+          next();
+        };
+        xhr.onerror = xhr.ontimeout = function () { active--; delete inflight[n]; if (!failed) { failed = true; retryUpload(u); } };
+        xhr.send(u.file.slice(n * partSize, Math.min(u.file.size, (n + 1) * partSize)));
+        u.xhrs = (u.xhrs || []).concat(xhr);
+      }
+      next(); next(); // 2 parts in flight
+    }
+    function uploadDone(u, media) {
+      if (upload === u) upload = null;
+      $('upBox').classList.add('hidden'); mvStatus('Upload complete'); onMedia(media);
+    }
+
+    // ---------- Tabs ----------
+    function setMode(m) {
+      if (mode === m) return;
+      if (mode === 'file' && !video.paused) { suppress(300); video.pause(); }
+      if (mode === 'youtube' && ytPlayer.ready() && ytPlayer.playing()) { suppress(300); yt.pauseVideo(); }
+      if (mode === 'movie' && !hv.paused) { suppress(300); hv.pause(); }
+      mode = m;
+      document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.mode === m); });
+      document.querySelectorAll('.pane').forEach(function (p) { p.classList.toggle('hidden', p.dataset.pane !== m); });
+      if (m === 'youtube' && roomMedia && roomMedia.kind === 'youtube') ytLoad(roomMedia.id);
+      if (roomState) applyState(roomState);
+    }
+    document.querySelectorAll('.tab').forEach(function (b) { b.onclick = function () { setMode(b.dataset.mode); }; });
+
+    // ---------- Heartbeat / drift ----------
+    setInterval(function () {
+      var p = player();
+      if (p && p.ready()) {
+        var t = p.time(), pl = p.playing();
+        var sm = mvSample(); send({ type: 'position', t: t, playing: pl, buf: mode === 'movie' ? sm.buf : bufAhead(), timeToFirstFrameMs: sm.timeToFirstFrameMs, seekToPlayMs: sm.seekToPlayMs, stallCount: sm.stallCount });
+        if (roomState && roomState.playing && pl && !suppressed()) {
+          var exp = expected(), d = t - exp, base = roomState.rate || 1;
+          if (Math.abs(d) > 0.5) { suppress(400); p.seek(exp); }
+          else if (Math.abs(d) > 0.15) {
+            nudging = true; p.rate(base * (d > 0 ? 0.95 : 1.05));
+            setTimeout(function () { try { p.rate(base); } catch (e) {} setTimeout(function () { nudging = false; }, 200); }, Math.min(1800, Math.abs(d) / 0.05 * 1000));
+          }
+        }
+      }
+      renderMembers();
+    }, 2000);
+
+    // ---------- Countdown / other mode ----------
+    $('cdBtn').onclick = function () { send({ type: 'countdown', seconds: 3 }); };
+    $('posBtn').onclick = function () {
+      var t = parseTime($('posInput').value); if (t == null) return toast('Use mm:ss');
+      send({ type: 'position', t: t, playing: true });
+      send({ type: 'chat', text: "I'm at " + fmt(t) });
+      $('posInput').value = '';
+    };
+    var cdTimer = null;
+    function runCountdown(startAt) {
+      var ov = $('countdown'), num = $('cdNum'); ov.classList.remove('hidden'); clearInterval(cdTimer);
+      cdTimer = setInterval(function () {
+        var left = (startAt - serverNow()) / 1000;
+        if (left > 0) num.textContent = Math.ceil(left);
+        else if (left > -1.5) num.textContent = 'GO';
+        else { clearInterval(cdTimer); ov.classList.add('hidden'); }
+      }, 50);
+      if (mode !== 'other' && player() && player().ready()) {
+        setTimeout(function () { var p = player(); if (p && p.ready() && !p.playing()) p.play(); }, Math.max(0, startAt - serverNow()));
+      }
+    }
+    $('countdown').onclick = function () { $('countdown').classList.add('hidden'); };
+
+    // ---------- Chat / reactions / members ----------
+    var chatPanel = $('chatPanel');
+    var roomEl = $('room');
+    var mqSheet = matchMedia('(max-width:800px) and (orientation:landscape)');
+    var mqShort = matchMedia('(orientation:landscape) and (max-height:500px)');
+    function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
+    function isCine() { return roomEl.classList.contains('cine'); }
+    function isMobile() { return isCine() || mqSheet.matches; }
+    function updCine() {
+      var on = mqShort.matches || fsEl() === roomEl;
+      roomEl.classList.toggle('cine', on);
+      if (!on) { roomEl.classList.remove('show-react'); }
+      if (!isMobile()) { chatPanel.classList.remove('open'); unread = 0; updUnread(); }
+    }
+    [mqShort, mqSheet].forEach(function (q) { if (q.addEventListener) q.addEventListener('change', updCine); else if (q.addListener) q.addListener(updCine); });
+    document.addEventListener('fullscreenchange', updCine); document.addEventListener('webkitfullscreenchange', updCine);
+    window.addEventListener('resize', updCine);
+    function openChat() { chatPanel.classList.add('open'); unread = 0; updUnread(); roomEl.classList.remove('show-react'); }
+    $('chatToggle').onclick = openChat;
+    $('chatClose').onclick = function () { chatPanel.classList.remove('open'); };
+    $('fabChat').onclick = function () { if (chatPanel.classList.contains('open')) chatPanel.classList.remove('open'); else openChat(); };
+    $('fabReact').onclick = function () { roomEl.classList.toggle('show-react'); };
+    function updUnread() {
+      ['unread', 'fabUnread'].forEach(function (id) { var b = $(id); b.textContent = unread; b.classList.toggle('hidden', !unread); });
+    }
+    // Cinema: element fullscreen on the whole room (video + overlays) where supported; iPhone falls back to native video fullscreen.
+    function enterCinema() {
+      if (fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+      var req = roomEl.requestFullscreen || roomEl.webkitRequestFullscreen;
+      if (req) {
+        try {
+          var r = req.call(roomEl);
+          var lock = function () { try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {}); } catch (e) {} };
+          if (r && r.then) r.then(lock, function () { nativeFs(); }); else lock();
+        } catch (e) { nativeFs(); }
+        return;
+      }
+      nativeFs();
+    }
+    function nativeFs() {
+      if (!localStorage.getItem('bw_fs_tip')) { localStorage.setItem('bw_fs_tip', '1'); toast('iPhone full screen hides chat — sync keeps working; rotate phone instead for chat overlay'); }
+      var fv = mode === 'movie' ? hv : video;
+      if ((mode === 'file' || mode === 'movie') && fv.webkitEnterFullscreen && fv.readyState >= 1) { try { fv.webkitEnterFullscreen(); } catch (e) {} }
+      else if (mode === 'youtube' || mode === 'other' || !fv.src) toast('Rotate your phone to landscape for cinema view');
+    }
+    $('cinemaBtn').onclick = enterCinema; $('fabCine').onclick = enterCinema;
+    function bubble(m) {
+      var b = document.createElement('div'); b.className = 'bubble';
+      var n = document.createElement('b'); n.textContent = m.name + ' '; b.appendChild(n); b.appendChild(document.createTextNode(m.text));
+      var box = $('bubbles'); box.appendChild(b); while (box.children.length > 3) box.firstChild.remove();
+      setTimeout(function () { b.classList.add('out'); setTimeout(function () { b.remove(); }, 400); }, 4000);
+    }
+    function addChat(m, sys, live) {
+      var li = document.createElement('li');
+      if (sys) { li.className = 'sys'; li.textContent = m; }
+      else { var n = document.createElement('span'); n.className = 'n'; n.textContent = m.name; li.appendChild(n); li.appendChild(document.createTextNode(m.text)); li.title = new Date(m.ts).toLocaleTimeString(); }
+      var log = $('chatLog'), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      log.appendChild(li); if (atBottom || sys || (m.from === (me && me.id))) log.scrollTop = log.scrollHeight;
+      if (!sys && isMobile() && !chatPanel.classList.contains('open')) { unread++; updUnread(); }
+      if (!sys && live && isCine() && !chatPanel.classList.contains('open')) bubble(m);
+    }
+    $('chatForm').onsubmit = function (e) {
+      e.preventDefault(); var v = $('chatInput').value.trim(); if (!v) return;
+      send({ type: 'chat', text: v.slice(0, 500) }); $('chatInput').value = '';
+    };
+    document.querySelectorAll('.reactions button').forEach(function (b) { b.onclick = function () { send({ type: 'react', emoji: b.dataset.emoji }); if (isCine()) roomEl.classList.remove('show-react'); }; });
+    function floatEmoji(emoji, name) {
+      var d = document.createElement('div'); d.className = 'floater'; d.style.left = (10 + Math.random() * 80) + '%';
+      d.textContent = emoji; var s = document.createElement('small'); s.textContent = name; d.appendChild(s);
+      $('floaters').appendChild(d); setTimeout(function () { d.remove(); }, 2600);
+    }
+    function renderMembers() {
+      var ul = $('memberList'); ul.innerHTML = '';
+      var myT = player() && player().ready() ? player().time() : null;
+      members.forEach(function (m) {
+        var li = document.createElement('li'); li.textContent = m.name + (me && m.id === me.id ? ' (you)' : '');
+        var pp = peerPos[m.id];
+        if (me && m.id !== me.id && pp && Date.now() - pp.rx < 6000) {
+          var s = document.createElement('span'); s.className = 'drift';
+          var their = pp.t + (pp.playing ? (Date.now() - pp.rx) / 1000 : 0);
+          if (myT != null) {
+            var d = their - myT, a = Math.abs(d);
+            s.classList.add(a < 0.3 ? 'ok' : a < 1 ? 'mid' : 'bad');
+            s.textContent = (a < 0.3 ? 'in sync' : (d > 0 ? '+' : '-') + a.toFixed(1) + 's');
+          } else s.textContent = '@' + fmt(their) + (pp.playing ? '' : ' paused');
+          li.appendChild(s);
+        }
+        ul.appendChild(li);
+      });
+    }
+    $('shareBtn').onclick = function () {
+      var url = location.origin + '/r/' + ROOM;
+      if (navigator.share) navigator.share({ title: 'BingeWatch', text: 'Watch with me! Room ' + ROOM, url: url }).catch(function () {});
+      else copy(url);
+    };
+    function copy(text) {
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { toast('Link copied'); }, fallback);
+      else fallback();
+      function fallback() { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('Link copied'); } catch (e) { toast(text); } ta.remove(); }
+    }
+
+    // ---------- Media from room ----------
+    function onMedia(m) {
+      roomMedia = m && m.kind ? m : null; if (!roomMedia) return;
+      if (m.kind !== 'hls' && hlsId) { destroyHls(); mvStatus(''); }
+      if (m.kind === 'youtube') { $('ytUrl').value = 'https://youtu.be/' + m.id; if (mode !== 'youtube') setMode('youtube'); else ytLoad(m.id); }
+      else if (m.kind === 'file') { if (mode !== 'file') setMode('file'); checkFileMatch(); }
+      else if (m.kind === 'hls') { if (mode !== 'movie') setMode('movie'); loadHls(m); }
+      else if (m.kind === 'shared') { if (m.from && (!me || m.from !== me.id)) sharedHostName = memberName(m.from); if (mode !== 'file') setMode('file'); }
+    }
+
+    // ---------- Clock sync ----------
+    function ping() { send({ type: 'ping', c: Date.now() }); }
+    function onPong(m) {
+      var now = Date.now(), rtt = now - m.c;
+      if (rtt <= bestRtt * 1.5 || rtt < 60) { if (rtt < bestRtt) bestRtt = rtt; offset = m.s + rtt / 2 - now; }
+    }
+    setInterval(function () { bestRtt *= 1.2; ping(); }, 15000);
+
+    // ---------- WebSocket ----------
+    var reconnTimer = null;
+    function connect() {
+      clearTimeout(reconnTimer);
+      var st = $('connStatus'); st.textContent = 'connecting'; st.className = 'conn';
+      ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws');
+      ws.binaryType = 'arraybuffer';
+      ws.onopen = function () {
+        retry = 0; st.textContent = 'live'; st.className = 'conn on';
+        send({ type: 'join', room: ROOM, name: myName });
+        bestRtt = Infinity; for (var i = 0; i < 5; i++) setTimeout(ping, i * 150);
+      };
+      ws.onmessage = function (ev) {
+        if (typeof ev.data !== 'string') return;
+        var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        switch (m.type) {
+          case 'welcome':
+            me = m.you; members = m.members || [];
+            myToken = m.token || (m.you && m.you.token) || myToken;
+            if (m.serverNow && bestRtt === Infinity) offset = m.serverNow - Date.now();
+            $('chatLog').innerHTML = ''; (m.chat || []).forEach(function (c) { addChat(c); });
+            addChat('You joined as ' + me.name, true);
+            if (m.state) roomState = m.state;   // before media so HLS late-join starts at the room position
+            if (m.media) onMedia(m.media);
+            if (m.state) applyState(roomState);
+            if (hosting) announceShare();
+            else if (m.shared && m.shared.fileId) onSharedFile(m.shared);
+            else if (viewing) onSharedFile({ fileId: null });
+            renderMembers(); break;
+          case 'pong': onPong(m); break;
+          case 'presence':
+            var old = members.map(function (x) { return x.id; }); members = m.members || [];
+            members.forEach(function (x) { if (old.indexOf(x.id) < 0 && me && x.id !== me.id) addChat(x.name + ' joined', true); });
+            renderMembers(); break;
+          case 'media':
+            var who = memberName(m.from);
+            if (!me || m.from !== me.id) addChat(who + ' picked ' + (m.kind === 'youtube' ? 'a YouTube video' : m.kind === 'hls' ? 'the movie "' + m.name + '"' : '"' + m.name + '"'), true);
+            onMedia(m); break;
+          case 'state':
+            roomState = { playing: m.playing, t: m.t, rate: m.rate || 1, at: m.at };
+            if (!me || m.from !== me.id) applyState(roomState); break;
+          case 'chat': addChat(m, false, true); break;
+          case 'react': floatEmoji(m.emoji, m.name); break;
+          case 'countdown': runCountdown(m.startAt); break;
+          case 'peer-position': peerPos[m.from] = { t: m.t, playing: m.playing, rx: Date.now() }; break;
+          case 'shared-file': onSharedFile(m); break;
+          case 'chunk-req': serveChunk(m); break;
+          case 'session-ended': wipeSession('The movie was ended and all room data wiped.'); break;
+          case 'error': toast(m.message || 'Error'); break;
+        }
+      };
+      ws.onclose = function () {
+        if (this !== ws || ended) return;
+        st.textContent = 'reconnecting'; st.className = 'conn off';
+        var delay = Math.min(10000, 500 * Math.pow(2, retry++));
+        reconnTimer = setTimeout(connect, delay);
+      };
+      ws.onerror = function () { try { ws.close(); } catch (e) {} };
+    }
+    // ---------- v2.1 zero-data cleanup ----------
+    var ended = false;
+    function clearMedia() {
+      try { if (video.src && video.src.indexOf('blob:') === 0) URL.revokeObjectURL(video.src); } catch (e) {}
+      try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) {}
+      try { if (yt && yt.stopVideo) yt.stopVideo(); } catch (e) {}
+      try { destroyHls(); } catch (e) {}
+      try { if (upload) { upload.cancelled = true; (upload.xhrs || []).forEach(function (x) { try { x.abort(); } catch (e) {} }); } upload = null; } catch (e) {}
+      hosting = null; viewing = null; localFile = null; localFileId = null; chunkQ = [];
+      releaseWake();
+    }
+    function wipeSession(msg) {
+      if (ended) return; ended = true;
+      clearMedia();
+      $('chatLog').innerHTML = ''; members = []; peerPos = {}; roomState = null; roomMedia = null;
+      try { sessionStorage.clear(); } catch (e) {}
+      try { if (ws) { var w = ws; ws = null; w.close(); } } catch (e) {}
+      clearTimeout(reconnTimer);
+      // Stop every timer/interval (buffer meter, heartbeat, pings) — the room DOM is about to disappear.
+      var last = setTimeout(function () {}, 0);
+      for (var i = 0; i <= last; i++) { clearTimeout(i); clearInterval(i); }
+      document.body.innerHTML = '<section class="landing"><h1>Binge<span>Watch</span></h1><p class="sub">' + msg +
+        ' Nothing was kept on this device.</p><a class="btn primary" href="/">Start a new room</a></section>';
+    }
+    $('endBtn').onclick = function () {
+      if (ended) return;
+      send({ type: 'end-session' });
+      setTimeout(function () { wipeSession('You ended the movie and all room data was wiped.'); }, 300);
+    };
+    $('forgetBtn').onclick = function () {
+      try { localStorage.removeItem('bw_name'); sessionStorage.clear(); } catch (e) {}
+      toast('Your name was removed from this device');
+    };
+    window.addEventListener('pagehide', function () {
+      clearMedia();
+      $('chatLog').innerHTML = '';
+      try { sessionStorage.clear(); } catch (e) {}
+    });
+    window.addEventListener('pageshow', function (e) { if (e.persisted && !ended) location.reload(); });
+    function memberName(id) { for (var i = 0; i < members.length; i++) if (members[i].id === id) return members[i].name; return 'Someone'; }
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') { requestWake(); if (!ws || ws.readyState > 1) connect(); else ping(); }
+    });
+    updCine();
+    connect();
+  }
+})();
