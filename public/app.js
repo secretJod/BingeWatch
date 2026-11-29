@@ -117,14 +117,14 @@
       if (video.src && video.src.indexOf('blob:') === 0) URL.revokeObjectURL(video.src);
       localFile = f; $('shareFileBtn').classList.remove('hidden');
       video.preload = 'metadata';
-      localFileId = f.name + '|' + f.size;
+      localFileId = f.name.slice(0, 150) + '|' + f.size;
       video.src = URL.createObjectURL(f);
       video.load();
       video.addEventListener('loadedmetadata', function once() {
         video.removeEventListener('loadedmetadata', once);
         if (!roomMedia || roomMedia.kind !== 'file' || roomMedia.id !== localFileId) {
-          var sameName = roomMedia && roomMedia.kind === 'file' && roomMedia.name === f.name;
-          if (!sameName) send({ type: 'media', kind: 'file', id: localFileId, name: f.name, duration: video.duration });
+          var sameName = roomMedia && roomMedia.kind === 'file' && roomMedia.name === f.name.slice(0, 200);
+          if (!sameName) send({ type: 'media', kind: 'file', id: localFileId, name: f.name.slice(0, 200), duration: isFinite(video.duration) && video.duration > 0 ? video.duration : 0 });
         }
         checkFileMatch();
       });
@@ -152,8 +152,8 @@
     function announceShare() {
       if (!hosting) return;
       var f = hosting.file, d = isFinite(video.duration) ? video.duration : 0;
-      send({ type: 'share-file', fileId: hosting.fileId, name: f.name, size: f.size, mime: f.type || 'video/mp4', duration: d });
-      send({ type: 'media', kind: 'shared', id: hosting.fileId, name: f.name, duration: d });
+      send({ type: 'share-file', fileId: hosting.fileId, name: f.name.slice(0, 200), size: f.size, mime: f.type || 'video/mp4', duration: d });
+      send({ type: 'media', kind: 'shared', id: hosting.fileId, name: f.name.slice(0, 200), duration: d });
     }
     function startSharing() {
       if (!localFile) return toast('Choose a video file first');

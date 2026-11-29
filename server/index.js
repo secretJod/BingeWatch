@@ -479,7 +479,9 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
           if (room.shared?.host === socket) endShare(room);
           break;
         case 'media': {
-          const { kind, id, name, duration } = message;
+          const { kind, id, name } = message;
+          // Browsers report Infinity/NaN for some files (MKV, WebM, live recordings): treat as unknown.
+          const duration = Number.isFinite(message.duration) && message.duration > 0 ? message.duration : 0;
           if (!['file', 'youtube'].includes(kind) || typeof id !== 'string' || !id || id.length > 300 ||
               typeof name !== 'string' || name.length > 200 || !Number.isFinite(duration) || duration < 0) {
             return fail('Invalid media');
