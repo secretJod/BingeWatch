@@ -1,0 +1,29 @@
+{
+  "name": "bingewatch",
+  "scripts": {
+    "start": "node server/index.js",
+    "share": "./scripts/share.sh",
+    "test": "node --test server/test.mjs",
+    "e2e": "node scripts/e2e.mjs",
+    "monitor": "./scripts/monitor.sh",
+    "leakcheck": "./scripts/leakcheck.sh"
+  },
+  "dependencies": {
+    "express": "^4.22.3",
+    "ws": "^8.22.0"
+  },
+  "version": "1.0.0",
+  "description": "Watch movies together in sync from anywhere — self-hosted adaptive streaming, chat and reactions.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "watch-party",
+    "hls",
+    "websocket",
+    "ffmpeg",
+    "sync",
+    "streaming"
+  ]
+}

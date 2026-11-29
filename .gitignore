@@ -1,0 +1,14 @@
+# dependencies
+node_modules/
+
+# runtime data — never committed (movies, transcoded segments)
+movies/
+.runtime/
+
+# local agent workspace, logs and tooling output
+.agents/
+.playwright-mcp/
+.claude/settings.local.json
+
+# OS
+.DS_Store
