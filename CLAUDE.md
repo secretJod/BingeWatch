@@ -22,6 +22,12 @@ Codex reads `AGENTS.md`, which points back to this file.
 
 NOTE: `/usr/sbin/gpt` is the macOS disk partition tool — **never run `gpt`**. The GPT agent is `codex`.
 
+## Git workflow
+- Never commit to `main` directly. Each task gets its own branch from the latest `main`, named
+  `feature/…`, `fix/…`, `ui/…`, `perf/…`, `docs/…` or `chore/…` (see CONTRIBUTING.md).
+- Push the branch and open a pull request into `main`. Merge only after CI passes and the user approves.
+- Parallel agents each work on their own branch or worktree; the lead merges.
+
 ## Coordination protocol
 - Task files: `.agents/tasks/<id>-<slug>.md` (owner, status: todo|doing|done, acceptance criteria).
 - Results: `.agents/outbox/<id>-<agent>.md`.

@@ -132,6 +132,10 @@ BingeWatch was built by an orchestrated team of AI agents: a Claude Code lead, C
 tester, reviewer) and OpenAI Codex, working in parallel from a shared, contract-first protocol spec with cross-model
 code review. See [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
 
+## Contributing
+
+Work happens on feature branches merged through pull requests. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 [MIT](LICENSE)
