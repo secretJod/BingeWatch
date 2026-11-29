@@ -21,6 +21,9 @@ cleanup() {
     kill -TERM -- "-$server_pid" 2>/dev/null || true
   fi
   wait
+  # Belt and braces: nothing from the session stays on this Mac.
+  rm -rf -- .runtime
+  echo 'Stopped. All movie data on this Mac was deleted.' >&2
 }
 
 show_link() {
@@ -38,6 +41,7 @@ show_link() {
 
 trap cleanup EXIT
 trap 'exit 130' INT
+trap 'exit 129' HUP
 trap 'exit 143' TERM
 
 PORT=8080 npm start </dev/null &
