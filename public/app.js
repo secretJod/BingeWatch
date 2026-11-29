@@ -169,7 +169,15 @@
       $('stopShareBtn').classList.add('hidden'); if (localFile) $('shareFileBtn').classList.remove('hidden');
       hideShareStatus();
     }
-    $('shareFileBtn').onclick = startSharing;
+    // Streaming straight from a phone stalls (double internet hop, original bitrate, mobile tab
+    // throttling). Send the file through Room Stream instead: buffered on the host, adaptive
+    // quality, playback starts while it uploads.
+    $('shareFileBtn').onclick = function () {
+      if (!localFile) return;
+      if (upload) upload.cancelled = true;
+      setMode('movie');
+      startUpload(localFile);
+    };
     $('stopShareBtn').onclick = stopSharing;
     var chunkQ = [], chunkActive = 0, CHUNK_CONC = 4;
     function serveChunk(m) { chunkQ.push(m); pumpChunks(); }
