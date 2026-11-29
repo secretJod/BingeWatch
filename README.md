@@ -123,7 +123,7 @@ docs/        Protocol specification and screenshots
 - Apps such as Netflix or Prime can't be controlled from a web page — use **Other app** (synced countdown).
 - Movie mode quality is bounded by the host's **upload** bandwidth (≈ 5 Mbps for 720p, 10 Mbps for 1080p per viewer).
 - Uploaded movies up to **8 GB** (≈ 2 h at high quality); the host keeps 3 GB of disk free. Rooms are wiped
-  3 minutes after the movie ends, when everyone leaves, or on **End movie & wipe**.
+  3 minutes after the movie ends, 5 minutes after everyone leaves, or on **End movie & wipe**.
 - Formats are whatever ffmpeg can read; the output is H.264/AAC, which plays everywhere.
 
 ## How it was built
