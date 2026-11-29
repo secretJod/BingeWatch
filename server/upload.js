@@ -14,7 +14,10 @@ function uploadStatus(upload) {
   };
 }
 
-function installUploads(app, { auth, stateFor, fit, activate, asyncRoute }) {
+// Parts needed before playback may start while the rest is still uploading.
+const EARLY_PARTS = 3;
+
+function installUploads(app, { auth, stateFor, fit, activate, asyncRoute, progress = () => {} }) {
   const root = '/api/rooms/:room/upload';
 
   app.post(root, auth, require('express').json({ limit: '4kb' }), (req, res) => {
@@ -33,7 +36,7 @@ function installUploads(app, { auth, stateFor, fit, activate, asyncRoute }) {
     const file = path.join(state.dir, id);
     fs.closeSync(fs.openSync(file, 'wx', 0o600));
     const upload = { id, name, size, file, count: Math.ceil(size / PART_SIZE),
-      received: new Set(), active: new Set() };
+      received: new Set(), active: new Set(), prefix: 0, contiguousBytes: 0 };
     state.uploads.set(id, upload);
     state.sourceBytes += size;
     res.status(201).json(uploadStatus(upload));
@@ -76,6 +79,9 @@ function installUploads(app, { auth, stateFor, fit, activate, asyncRoute }) {
         }
         if (written !== expected) return res.sendStatus(400);
         upload.received.add(part);
+        while (upload.received.has(upload.prefix)) upload.prefix++;
+        upload.contiguousBytes = Math.min(upload.size, upload.prefix * PART_SIZE);
+        progress(upload);
       } finally {
         upload.active.delete(part);
         fs.closeSync(fd);
@@ -83,11 +89,17 @@ function installUploads(app, { auth, stateFor, fit, activate, asyncRoute }) {
     } else {
       req.resume();
     }
-    if (upload.received.size === upload.count && !upload.media) {
-      upload.finalizing ??= activate(req, upload.file, upload.name)
+    const complete = upload.received.size === upload.count;
+    // Watch while uploading: once the start and the end (MP4 index) are here, try to begin.
+    const early = !complete && !upload.earlyFailed && upload.received.has(upload.count - 1) &&
+      upload.prefix >= Math.min(upload.count, EARLY_PARTS);
+    if ((complete || early) && !upload.media && !upload.finalizing) {
+      upload.finalizing = activate(req, upload.file, upload.name, upload)
+        .then((media) => { upload.media = media; })
+        .catch((error) => { if (complete) throw error; upload.earlyFailed = true; })
         .finally(() => { upload.finalizing = null; });
-      upload.media = await upload.finalizing;
     }
+    if (upload.finalizing && (complete || early)) await upload.finalizing;
     res.json(uploadStatus(upload));
   }));
 }

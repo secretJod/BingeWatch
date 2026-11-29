@@ -169,7 +169,7 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
     removeMovie(state);
   }
 
-  async function activate(req, source, name) {
+  async function activate(req, source, name, upload) {
     const state = stateFor(req.room);
     cancelSelection(state);
     const selection = {};
@@ -204,7 +204,7 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
     const url = `/hls/${req.room.code}/${id}/master.m3u8`;
     const info = { kind: 'hls', id, name, duration, url };
     const movie = {
-      state, source, videoIndex, info, dir: path.join(state.dir, id),
+      state, source, videoIndex, info, dir: path.join(state.dir, id), upload,
       count: Math.ceil(duration / segmentSeconds), renditions: []
     };
     removeMovie(state);
@@ -246,7 +246,11 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
     res.json({ media: await activate(req, real, name) });
   }));
   installUploads(app, { auth, stateFor, fit: (state, bytes) => fit(state, bytes + 4 * workerFileCap),
-    activate, asyncRoute });
+    activate, asyncRoute, progress: (upload) => {
+      for (const room of rooms.values()) {
+        if (room.hls?.movie?.upload === upload) pump(room.hls.movie);
+      }
+    } });
 
   function collect(worker) {
     if (worker.removed) return;
@@ -274,6 +278,16 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
     const current = Math.min(state.movie.info.duration,
       t + (playing ? Math.max(0, Date.now() - at) / 1000 * rate : 0));
     return [current, ...[...state.viewers.values()].map((viewer) => viewer.t).filter(Number.isFinite)];
+  }
+
+  // Segments before this number can be encoded from the bytes uploaded so far.
+  function available(movie) {
+    const upload = movie.upload;
+    if (!upload || upload.contiguousBytes >= upload.size) return movie.count;
+    const safeBytes = upload.contiguousBytes - 16 * 1024 ** 2;
+    if (safeBytes <= 0) return 0;
+    const seconds = safeBytes / upload.size * movie.info.duration * 0.85;
+    return Math.max(0, Math.min(movie.count, Math.floor(seconds / segmentSeconds)));
   }
 
   function covers(worker, number) {
@@ -338,7 +352,8 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
     const state = movie.state;
     // Each output file is OS-limited. Reserve a spare segment and both HLS playlist copies.
     const affordable = Math.floor(remainingBytes(state) / workerFileCap) - 3;
-    const end = Math.min(movie.count, limit, number + batchSegments, number + affordable);
+    const end = Math.min(movie.count, limit, number + batchSegments, number + affordable, available(movie));
+    if (end <= number) return null;
     const reserved = (end - number + 3) * workerFileCap;
     const dir = path.join(rendition.dir, randomUUID());
     fs.mkdirSync(dir, { mode: 0o700 });
@@ -383,6 +398,7 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
   async function segment(req, res, rendition, number) {
     const state = rendition.movie.state;
     const time = performance.now();
+    let encodeStart = time;
     if (rendition.worker && !rendition.worker.stopping) collect(rendition.worker);
     const hit = rendition.segments.has(number);
     const socket = req.memberSocket;
@@ -403,7 +419,9 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
           if (req.method !== 'HEAD') metrics.segment(hit, performance.now() - time);
           return;
         }
-        if (performance.now() - time >= 20_000) return res.sendStatus(504);
+        // The 20 s encode deadline starts once the upload has reached this segment.
+        if (number >= available(rendition.movie)) encodeStart = performance.now();
+        else if (performance.now() - encodeStart >= 20_000) return res.sendStatus(504);
         const failed = rendition.failedRange;
         if (failed && number >= failed.start && number < failed.end && failed.time >= time) {
           return res.sendStatus(502);
@@ -490,6 +508,7 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
 
   return {
     clear, deactivate,
+
     seek(room, t) {
       const movie = room.hls?.movie;
       if (!movie) return;

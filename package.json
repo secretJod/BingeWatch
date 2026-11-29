@@ -6,7 +6,8 @@
     "test": "node --test server/test.mjs",
     "e2e": "node scripts/e2e.mjs",
     "monitor": "./scripts/monitor.sh",
-    "leakcheck": "./scripts/leakcheck.sh"
+    "leakcheck": "./scripts/leakcheck.sh",
+    "e2e:upload": "node scripts/stream-upload.mjs"
   },
   "dependencies": {
     "express": "^4.22.3",
