@@ -449,7 +449,7 @@
       fetch(apiBase() + '/upload', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body), cache: 'no-store' })
         .then(function (r) { if (!r.ok) throw r; return r.json(); })
         .then(function (st) { u.id = st.uploadId; runParts(u, st); })
-        .catch(function (r) { if (u.cancelled) return; retryUpload(u, r && r.status === 507 ? 'Not enough space on the Mac' : null); });
+        .catch(function (r) { if (u.cancelled) return; retryUpload(u, r && r.status === 507 ? 'Too big: movies up to 8 GB (and the Mac needs free space)' : null); });
     }
     function retryUpload(u, fatal) {
       if (u.cancelled) return;

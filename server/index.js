@@ -313,6 +313,28 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
     broadcast(room, { type: 'shared-file', fileId: null });
   }
 
+  // Movie finished: wipe the room 3 minutes after playback reaches the end,
+  // unless someone seeks back in the meantime.
+  const finishGrace = 3 * 60 * 1000;
+  const finishTimer = setInterval(() => {
+    const now = Date.now();
+    for (const room of rooms.values()) {
+      const duration = room.media?.duration;
+      if (!(duration > 0)) continue;
+      const { playing, t, rate, at } = room.state;
+      const position = t + (playing ? (now - at) / 1000 * rate : 0);
+      if (position < duration - 2) { room.finishedAt = undefined; continue; }
+      room.finishedAt ??= now;
+      if (now - room.finishedAt < finishGrace) continue;
+      const members = [...room.members.keys()];
+      broadcast(room, { type: 'session-ended' });
+      deleteRoom(room);
+      for (const peer of members) peer.close();
+    }
+  }, 5000);
+  finishTimer.unref();
+  server.on('close', () => clearInterval(finishTimer));
+
   function deleteRoom(room) {
     clearTimeout(room.expiry);
     rooms.delete(room.code);

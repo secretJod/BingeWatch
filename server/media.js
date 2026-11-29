@@ -14,7 +14,9 @@ const batchSegments = 12;
 const inputOptions = ['-protocol_whitelist', 'file', '-format_whitelist',
   'mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,mpeg,mpegvideo,asf,flv,ogg'];
 const maxWorkers = 3;
-const diskCap = 2 * 1024 ** 3;
+const diskCap = 2 * 1024 ** 3; // transcoded segments (sliding window)
+const sourceCap = 8 * 1024 ** 3; // uploaded movie: ~2 h at high quality
+const freeSpareBytes = 3 * 1024 ** 3; // never fill the Mac's disk
 const workerFileCap = 8 * 1024 ** 2;
 const qualities = [
   { height: 240, bitrate: 350, audioBitrate: 64 },
@@ -117,7 +119,7 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
   function remainingBytes(state) {
     const reserved = [...workers].reduce((bytes, worker) =>
       bytes + (worker.state === state && !worker.removed ? worker.reserved : 0), 0);
-    return diskCap - state.sourceBytes - (state.segmentBytes ?? 0) - reserved;
+    return diskCap - (state.segmentBytes ?? 0) - reserved;
   }
 
   function fit(state, extra) {
@@ -245,7 +247,15 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
     if (path.dirname(real) !== fs.realpathSync(movies) || !fs.lstatSync(source).isFile()) return res.sendStatus(404);
     res.json({ media: await activate(req, real, name) });
   }));
-  installUploads(app, { auth, stateFor, fit: (state, bytes) => fit(state, bytes + 4 * workerFileCap),
+  function fitSource(state, bytes) {
+    if (state.sourceBytes + bytes > sourceCap) return false;
+    try {
+      fs.mkdirSync(runtime, { recursive: true, mode: 0o700 });
+      const { bavail, bsize } = fs.statfsSync(runtime);
+      return bytes + freeSpareBytes + diskCap <= bavail * bsize;
+    } catch { return false; }
+  }
+  installUploads(app, { auth, stateFor, fit: fitSource,
     activate, asyncRoute, progress: (upload) => {
       for (const room of rooms.values()) {
         if (room.hls?.movie?.upload === upload) pump(room.hls.movie);
