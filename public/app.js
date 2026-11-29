@@ -13,12 +13,12 @@
   function showLanding(nameOnly) {
     $('landing').classList.remove('hidden');
     $('nameInput').value = myName;
-    if (nameOnly) { $('createBtn').classList.add('hidden'); $('codeInput').value = ROOM; $('codeInput').disabled = true; $('joinBtn').textContent = 'Join room'; }
-    function needName() { var n = $('nameInput').value.trim(); if (!n) { $('landingErr').textContent = 'Enter your name first'; return null; } myName = n.slice(0, 24); localStorage.setItem('bw_name', myName); return myName; }
+    if (nameOnly) { $('createBtn').classList.add('hidden'); $('codeInput').value = ROOM; $('codeInput').disabled = true; $('joinBtn').textContent = 'Join Room'; }
+    function needName() { var n = $('nameInput').value.trim(); if (!n) { $('landingErr').textContent = 'Enter a display name.'; return null; } myName = n.slice(0, 24); localStorage.setItem('bw_name', myName); return myName; }
     $('createBtn').onclick = function () {
       if (!needName()) return;
       fetch('/api/rooms', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (j) { location.href = '/r/' + j.room; })
-        .catch(function () { $('landingErr').textContent = 'Could not create room'; });
+        .catch(function () { $('landingErr').textContent = 'Couldn’t create the room. Try again.'; });
     };
     ['nameInput', 'codeInput'].forEach(function (id) {
       $(id).addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); (nameOnly || id === 'codeInput' ? $('joinBtn') : $('createBtn')).click(); } });
@@ -26,7 +26,7 @@
     $('joinBtn').onclick = function () {
       if (!needName()) return;
       var c = $('codeInput').value.trim().toUpperCase();
-      if (!/^[A-Z2-9]{6}$/.test(c)) { $('landingErr').textContent = 'Room code is 6 letters/numbers'; return; }
+      if (!/^[A-Z2-9]{6}$/.test(c)) { $('landingErr').textContent = 'Enter the six-character room code.'; return; }
       if (c === ROOM) { $('landing').classList.add('hidden'); startRoom(); } else location.href = '/r/' + c;
     };
   }
@@ -62,7 +62,7 @@
       ready: function () { return !!video.src && video.readyState >= 1; },
       time: function () { return video.currentTime; },
       playing: function () { return !video.paused && !video.ended; },
-      play: function () { var p = video.play(); if (p && p.catch) p.catch(function () { toast('Tap play to start (browser blocked autoplay)'); }); },
+      play: function () { var p = video.play(); if (p && p.catch) p.catch(function () { toast('Tap play to join playback.'); }); },
       pause: function () { video.pause(); },
       seek: function (t) { video.currentTime = t; },
       rate: function (r) { if (r == null) return video.playbackRate; video.playbackRate = r; },
@@ -156,11 +156,11 @@
       send({ type: 'media', kind: 'shared', id: hosting.fileId, name: f.name.slice(0, 200), duration: d });
     }
     function startSharing() {
-      if (!localFile) return toast('Choose a video file first');
-      if (!ws || ws.readyState !== 1) return toast('Not connected yet');
+      if (!localFile) return toast('Choose a video to stream.');
+      if (!ws || ws.readyState !== 1) return toast('Wait for the room to reconnect.');
       hosting = { fileId: randId(12), file: localFile };
       $('shareFileBtn').classList.add('hidden'); $('stopShareBtn').classList.remove('hidden');
-      showShareStatus('Keep this screen open — your phone is serving the movie.');
+      showShareStatus('Keep this page open while you stream.');
       checkFileMatch(); requestWake(); announceShare();
     }
     function stopSharing() {
@@ -197,7 +197,7 @@
       if (!m || !m.fileId) {
         if (viewing) {
           viewing = null; suppress(400); video.pause();
-          showShareStatus('Stream ended — the host stopped sharing or left.');
+          showShareStatus('The device stream has ended.');
           $('bufInfo').classList.add('hidden');
         }
         return;
@@ -214,7 +214,7 @@
       video.preload = 'auto';
       video.src = m.url + (m.url.indexOf('?') < 0 ? '?' : '&') + 'k=' + encodeURIComponent(myToken || '');
       video.load();
-      showShareStatus('Streaming "' + (m.name || 'movie') + '" from ' + (sharedHostName || 'the host') + "'s phone");
+      showShareStatus('Streaming "' + (m.name || 'movie') + '" from ' + (sharedHostName || 'the host') + "'s device.");
     }
     setInterval(function () {
       var b = $('bufInfo');
@@ -282,7 +282,7 @@
       });
     }
     $('ytLoad').onclick = function () {
-      var id = ytId($('ytUrl').value); if (!id) return toast('Not a YouTube link');
+      var id = ytId($('ytUrl').value); if (!id) return toast('Enter a valid YouTube link.');
       send({ type: 'media', kind: 'youtube', id: id, name: 'YouTube ' + id, duration: 0 });
       ytLoad(id);
     };
@@ -305,7 +305,7 @@
       ready: function () { return !!hlsId && hv.readyState >= 1; },
       time: function () { return hv.currentTime; },
       playing: function () { return !hv.paused && !hv.ended; },
-      play: function () { var p = hv.play(); if (p && p.catch) p.catch(function () { toast('Tap play to start (browser blocked autoplay)'); }); },
+      play: function () { var p = hv.play(); if (p && p.catch) p.catch(function () { toast('Tap play to join playback.'); }); },
       pause: function () { hv.pause(); },
       seek: function (t) { mvStats.seekAt = performance.now(); hv.currentTime = t; },
       rate: function (r) { if (r == null) return hv.playbackRate; hv.playbackRate = r; },
@@ -370,7 +370,7 @@
       });
       hls.on(Hls.Events.ERROR, function (e, d) {
         if (!d.fatal || !hls) return;
-        if (d.type === Hls.ErrorTypes.NETWORK_ERROR) { mvStatus('Network hiccup — retrying…'); hls.startLoad(); }
+        if (d.type === Hls.ErrorTypes.NETWORK_ERROR) { mvStatus('Connection interrupted. Retrying…'); hls.startLoad(); }
         else if (d.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
         else { mvWarn('Playback failed. Try reloading the page.'); destroyHls(); }
       });
@@ -413,21 +413,21 @@
       if (!ul.classList.contains('hidden')) { ul.classList.add('hidden'); return; }
       fetch(apiBase() + '/movies', { headers: authHeaders(), cache: 'no-store' }).then(function (r) { if (!r.ok) throw r; return r.json(); }).then(function (j) {
         ul.innerHTML = '';
-        if (!j.movies.length) { var li = document.createElement('li'); li.className = 'hint'; li.textContent = 'No movies in the Mac folder yet.'; ul.appendChild(li); }
+        if (!j.movies.length) { var li = document.createElement('li'); li.className = 'hint'; li.textContent = 'No videos found on the Mac.'; ul.appendChild(li); }
         j.movies.forEach(function (name) {
           var li = document.createElement('li'), b = document.createElement('button'); b.className = 'btn'; b.textContent = name;
           b.onclick = function () { ul.classList.add('hidden'); pickMac(name); };
           li.appendChild(b); ul.appendChild(li);
         });
         ul.classList.remove('hidden');
-      }).catch(function () { toast('Could not list Mac movies'); });
+      }).catch(function () { toast('Couldn’t load videos from the Mac. Try again.'); });
     };
     function pickMac(name) {
       mvStatus('Preparing "' + name + '"…');
       fetch(apiBase() + '/movies', { method: 'POST', headers: authHeaders(true), body: JSON.stringify({ name: name }), cache: 'no-store' })
         .then(function (r) { if (!r.ok) throw r; return r.json(); })
         .then(function (j) { if (j.media) onMedia(j.media); })
-        .catch(function (r) { mvStatus(''); toast(r && r.status === 422 ? 'That file is not a playable video' : r && r.status === 503 ? 'ffmpeg missing on the Mac' : 'Could not start that movie'); });
+        .catch(function (r) { mvStatus(''); toast(r && r.status === 422 ? 'This file isn’t a playable video.' : r && r.status === 503 ? 'The Mac needs FFmpeg to prepare this video.' : 'Couldn’t start the video. Try again.'); });
     }
 
     // Upload from this device (resumable, 8 MiB parts)
@@ -444,17 +444,17 @@
     }
     function startUpload(f, prevId) {
       var u = upload = { file: f, id: prevId, cancelled: false, tries: 0 };
-      upUi(0, f.size, 'starting (upload over Wi-Fi is fastest)');
+      upUi(0, f.size, 'Starting upload… (Wi-Fi is fastest)');
       var body = { name: f.name, size: f.size }; if (prevId) body.uploadId = prevId;
       fetch(apiBase() + '/upload', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body), cache: 'no-store' })
         .then(function (r) { if (!r.ok) throw r; return r.json(); })
         .then(function (st) { u.id = st.uploadId; runParts(u, st); })
-        .catch(function (r) { if (u.cancelled) return; retryUpload(u, r && r.status === 507 ? 'Too big: movies up to 8 GB (and the Mac needs free space)' : null); });
+        .catch(function (r) { if (u.cancelled) return; retryUpload(u, r && r.status === 507 ? 'The upload exceeds 8 GB or the Mac is low on storage.' : null); });
     }
     function retryUpload(u, fatal) {
       if (u.cancelled) return;
-      if (fatal || ++u.tries > 8) { upload = null; $('upBox').classList.add('hidden'); return toast(fatal || 'Upload failed — pick the file again to resume'); }
-      upUi(Number($('upBar').value) * u.file.size, u.file.size, 'connection lost, resuming…');
+      if (fatal || ++u.tries > 8) { upload = null; $('upBox').classList.add('hidden'); return toast(fatal || 'Upload interrupted. Select the same file to resume.'); }
+      upUi(Number($('upBar').value) * u.file.size, u.file.size, 'Connection interrupted. Retrying…');
       setTimeout(function () { if (!u.cancelled && upload === u) startUpload(u.file, u.id); }, Math.min(15000, 1000 * Math.pow(2, u.tries)));
     }
     function runParts(u, st) {
@@ -465,10 +465,10 @@
       var started = false;
       var partSize = st.partSize, inflight = {}, doneBytes = st.received.length * partSize, failed = false, active = 0;
       if (st.media) { started = true; if (!todo.length) return uploadDone(u, st.media); onMedia(st.media); }
-      function progress() { var b = doneBytes; for (var k in inflight) b += inflight[k]; upUi(Math.min(b, u.file.size), u.file.size, started ? 'watching while uploading — keep this page open' : ''); }
+      function progress() { var b = doneBytes; for (var k in inflight) b += inflight[k]; upUi(Math.min(b, u.file.size), u.file.size, started ? 'Uploading during playback. Keep this page open.' : ''); }
       function next() {
         if (u.cancelled || failed) return;
-        if (!todo.length) { if (!active) { if (started) uploadDone(u, null); else mvStatus('Upload finished — preparing stream…'); } return; }
+        if (!todo.length) { if (!active) { if (started) uploadDone(u, null); else mvStatus('Upload complete. Preparing playback…'); } return; }
         var n = todo.shift(); active++;
         var xhr = new XMLHttpRequest();
         xhr.open('PUT', apiBase() + '/upload/' + encodeURIComponent(u.id) + '?part=' + n);
@@ -530,9 +530,9 @@
     // ---------- Countdown / other mode ----------
     $('cdBtn').onclick = function () { send({ type: 'countdown', seconds: 3 }); };
     $('posBtn').onclick = function () {
-      var t = parseTime($('posInput').value); if (t == null) return toast('Use mm:ss');
+      var t = parseTime($('posInput').value); if (t == null) return toast('Enter a time like 12:34 or 1:02:30.');
       send({ type: 'position', t: t, playing: true });
-      send({ type: 'chat', text: "I'm at " + fmt(t) });
+      send({ type: 'chat', text: 'Playback time: ' + fmt(t) });
       $('posInput').value = '';
     };
     var cdTimer = null;
@@ -553,7 +553,7 @@
     // ---------- Chat / reactions / members ----------
     var chatPanel = $('chatPanel');
     var roomEl = $('room');
-    var mqSheet = matchMedia('(max-width:800px) and (orientation:landscape)');
+    var mqSheet = matchMedia('(max-width:800px)');
     var mqShort = matchMedia('(orientation:landscape) and (max-height:500px)');
     function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
     function isCine() { return roomEl.classList.contains('cine'); }
@@ -590,10 +590,10 @@
       nativeFs();
     }
     function nativeFs() {
-      if (!localStorage.getItem('bw_fs_tip')) { localStorage.setItem('bw_fs_tip', '1'); toast('iPhone full screen hides chat — sync keeps working; rotate phone instead for chat overlay'); }
+      if (!localStorage.getItem('bw_fs_tip')) { localStorage.setItem('bw_fs_tip', '1'); toast('Chat is hidden in full screen. Playback stays in sync.'); }
       var fv = mode === 'movie' ? hv : video;
       if ((mode === 'file' || mode === 'movie') && fv.webkitEnterFullscreen && fv.readyState >= 1) { try { fv.webkitEnterFullscreen(); } catch (e) {} }
-      else if (mode === 'youtube' || mode === 'other' || !fv.src) toast('Rotate your phone to landscape for cinema view');
+      else if (mode === 'youtube' || mode === 'other' || !fv.src) toast('Rotate your device for a wider view.');
     }
     $('cinemaBtn').onclick = enterCinema; $('fabCine').onclick = enterCinema;
     function bubble(m) {
@@ -642,13 +642,13 @@
     }
     $('shareBtn').onclick = function () {
       var url = location.origin + '/r/' + ROOM;
-      if (navigator.share) navigator.share({ title: 'BingeWatch', text: 'Watch with me! Room ' + ROOM, url: url }).catch(function () {});
+      if (navigator.share) navigator.share({ title: 'BingeWatch', text: 'Join my BingeWatch room ' + ROOM, url: url }).catch(function () {});
       else copy(url);
     };
     function copy(text) {
-      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { toast('Link copied'); }, fallback);
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(function () { toast('Invite link copied.'); }, fallback);
       else fallback();
-      function fallback() { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('Link copied'); } catch (e) { toast(text); } ta.remove(); }
+      function fallback() { var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); toast('Invite link copied.'); } catch (e) { toast(text); } ta.remove(); }
     }
 
     // ---------- Media from room ----------
@@ -673,11 +673,11 @@
     var reconnTimer = null;
     function connect() {
       clearTimeout(reconnTimer);
-      var st = $('connStatus'); st.textContent = 'connecting'; st.className = 'conn';
+      var st = $('connStatus'); st.textContent = 'Connecting…'; st.className = 'conn';
       ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws');
       ws.binaryType = 'arraybuffer';
       ws.onopen = function () {
-        retry = 0; st.textContent = 'live'; st.className = 'conn on';
+        retry = 0; st.textContent = 'Connected'; st.className = 'conn on';
         send({ type: 'join', room: ROOM, name: myName });
         bestRtt = Infinity; for (var i = 0; i < 5; i++) setTimeout(ping, i * 150);
       };
@@ -716,13 +716,13 @@
           case 'peer-position': peerPos[m.from] = { t: m.t, playing: m.playing, rx: Date.now() }; break;
           case 'shared-file': onSharedFile(m); break;
           case 'chunk-req': serveChunk(m); break;
-          case 'session-ended': wipeSession('The movie was ended and all room data wiped.'); break;
+          case 'session-ended': wipeSession('Session ended. Room data was cleared.'); break;
           case 'error': toast(m.message || 'Error'); break;
         }
       };
       ws.onclose = function () {
         if (this !== ws || ended) return;
-        st.textContent = 'reconnecting'; st.className = 'conn off';
+        st.textContent = 'Reconnecting…'; st.className = 'conn off';
         var delay = Math.min(10000, 500 * Math.pow(2, retry++));
         reconnTimer = setTimeout(connect, delay);
       };
@@ -750,16 +750,36 @@
       var last = setTimeout(function () {}, 0);
       for (var i = 0; i <= last; i++) { clearTimeout(i); clearInterval(i); }
       document.body.innerHTML = '<section class="landing"><h1>Binge<span>Watch</span></h1><p class="sub">' + msg +
-        ' Nothing was kept on this device.</p><a class="btn primary" href="/">Start a new room</a></section>';
+        ' Nothing was kept on this device.</p><a class="btn primary" href="/">Create Room</a></section>';
     }
+    // Overflow menu (rare actions). End Session needs a second tap — no browser confirm() dialogs.
+    var moreMenu = $('moreMenu'), endArmed = null;
+    function closeMenu() {
+      moreMenu.classList.add('hidden'); $('moreBtn').setAttribute('aria-expanded', 'false');
+      clearTimeout(endArmed); endArmed = null; $('endBtn').classList.remove('armed');
+      $('endBtn').querySelector('b').textContent = 'End Session';
+    }
+    $('moreBtn').onclick = function (e) {
+      e.stopPropagation();
+      if (moreMenu.classList.contains('hidden')) { moreMenu.classList.remove('hidden'); $('moreBtn').setAttribute('aria-expanded', 'true'); } else closeMenu();
+    };
+    moreMenu.addEventListener('click', function (e) { e.stopPropagation(); });
+    document.addEventListener('click', function () { if (!moreMenu.classList.contains('hidden')) closeMenu(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { closeMenu(); chatPanel.classList.remove('open'); } });
     $('endBtn').onclick = function () {
       if (ended) return;
+      if (!endArmed) {
+        $('endBtn').classList.add('armed'); $('endBtn').querySelector('b').textContent = 'Tap again to end for everyone';
+        endArmed = setTimeout(closeMenu, 4000); return;
+      }
+      closeMenu();
       send({ type: 'end-session' });
-      setTimeout(function () { wipeSession('You ended the movie and all room data was wiped.'); }, 300);
+      setTimeout(function () { wipeSession('You ended the session. Room data was cleared.'); }, 300);
     };
     $('forgetBtn').onclick = function () {
+      closeMenu();
       try { localStorage.removeItem('bw_name'); sessionStorage.clear(); } catch (e) {}
-      toast('Your name was removed from this device');
+      toast('Saved name cleared on this device.');
     };
     window.addEventListener('pagehide', function () {
       clearMedia();
