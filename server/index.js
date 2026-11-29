@@ -556,9 +556,22 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
 }
 
 if (require.main === module) {
+  const runtimeDir = require('node:path').resolve(__dirname, '../.runtime');
+  const wipe = () => require('node:fs').rmSync(runtimeDir, { recursive: true, force: true });
   // Startup cleanup: anything left by a crash or power loss is removed before serving.
-  require('node:fs').rmSync(require('node:path').resolve(__dirname, '../.runtime'), { recursive: true, force: true });
-  createAppServer().listen(Number(process.env.PORT ?? 8080));
+  wipe();
+  const server = createAppServer();
+  server.listen(Number(process.env.PORT ?? 8080));
+  // Stopping the server (Ctrl+C, closing the terminal, kill) wipes every room first:
+  // closing the server kills ffmpeg workers and deletes each room's files.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.once(signal, () => {
+      server.emit('close');
+      wipe();
+      process.exit(0);
+    });
+  }
+  process.once('exit', wipe);
 }
 
 module.exports = { createAppServer };

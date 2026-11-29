@@ -83,7 +83,7 @@ The link works while the host machine is on and `share.sh` is running. Local onl
 **Reliability & security**
 - Token-bucket rate limiting, payload and field size caps, path-traversal protection, per-member stream tokens.
 - WebSocket heartbeats evict dead mobile clients; clients reconnect with exponential backoff and rejoin.
-- No disk writes outside `./.runtime/<room>` (deleted on end, and the whole folder is wiped on every server start), no user content in logs, `Cache-Control: no-store`.
+- No disk writes outside `./.runtime/<room>` (deleted on end, and wiped whenever the server stops or starts), no user content in logs, `Cache-Control: no-store`.
 
 See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the full wire protocol.
 
