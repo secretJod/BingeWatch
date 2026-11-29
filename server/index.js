@@ -532,6 +532,8 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
 }
 
 if (require.main === module) {
+  // Startup cleanup: anything left by a crash or power loss is removed before serving.
+  require('node:fs').rmSync(require('node:path').resolve(__dirname, '../.runtime'), { recursive: true, force: true });
   createAppServer().listen(Number(process.env.PORT ?? 8080));
 }
 

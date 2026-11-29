@@ -13,6 +13,8 @@ Your own computer is the server. No accounts, no cloud storage, and nothing is k
 - **🎬 Movie mode (Netflix-style)** — upload a movie from any device (or pick one already on the host). The host
   transcodes it on the fly into adaptive HLS (240p → 1080p); every viewer automatically gets the best quality their
   connection allows.
+- **📤 Watch while uploading** — playback starts after the first ~24 MB arrive; the upload keeps running ahead of
+  you. Jumping past the uploaded point just shows loading until it catches up.
 - **⏯ Perfect sync** — play, pause, seek and speed changes apply on every screen. A late joiner lands exactly where
   everyone is. Drift is corrected continuously and invisibly.
 - **⚡ Zero-wait playback** — first frame in ~0.3 s; the host encodes minutes ahead of playback, so seeking and
@@ -81,7 +83,7 @@ The link works while the host machine is on and `share.sh` is running. Local onl
 **Reliability & security**
 - Token-bucket rate limiting, payload and field size caps, path-traversal protection, per-member stream tokens.
 - WebSocket heartbeats evict dead mobile clients; clients reconnect with exponential backoff and rejoin.
-- No disk writes outside `./.runtime/<room>` (deleted on end), no user content in logs, `Cache-Control: no-store`.
+- No disk writes outside `./.runtime/<room>` (deleted on end, and the whole folder is wiped on every server start), no user content in logs, `Cache-Control: no-store`.
 
 See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the full wire protocol.
 
@@ -90,6 +92,7 @@ See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the full wire protocol.
 ```sh
 npm test                    # server integration tests (WebSocket, relay, HLS, cleanup)
 npm run e2e                 # 3 simulated viewers: upload → HLS, seek, late join, 1 Mbps link, leak check
+npm run e2e:upload -- movie.mp4   # watch-while-uploading: starts early, waits past the upload, wipes
 BW_METRICS=1 npm start      # JSON metrics every 5 s (no user content) …
 ./scripts/monitor.sh        # … shown live: latency p50/p95, cache-hit ratio, stalls, disk, memory
 ./scripts/leakcheck.sh      # after "End movie": no runtime files, no ffmpeg workers, memory back to baseline

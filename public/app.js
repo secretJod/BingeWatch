@@ -459,13 +459,16 @@
     }
     function runParts(u, st) {
       var have = {}; st.received.forEach(function (n) { have[n] = 1; });
-      var todo = []; for (var n = 0; n < st.parts; n++) if (!have[n]) todo.push(n);
+      // The last part first (MP4 index), then in order, so playback can start while uploading.
+      var todo = []; if (!have[st.parts - 1]) todo.push(st.parts - 1);
+      for (var n = 0; n < st.parts - 1; n++) if (!have[n]) todo.push(n);
+      var started = false;
       var partSize = st.partSize, inflight = {}, doneBytes = st.received.length * partSize, failed = false, active = 0;
-      if (st.media) return uploadDone(u, st.media);
-      function progress() { var b = doneBytes; for (var k in inflight) b += inflight[k]; upUi(Math.min(b, u.file.size), u.file.size); }
+      if (st.media) { started = true; if (!todo.length) return uploadDone(u, st.media); onMedia(st.media); }
+      function progress() { var b = doneBytes; for (var k in inflight) b += inflight[k]; upUi(Math.min(b, u.file.size), u.file.size, started ? 'watching while uploading — keep this page open' : ''); }
       function next() {
         if (u.cancelled || failed) return;
-        if (!todo.length) { if (!active) mvStatus('Upload finished — preparing stream…'); return; }
+        if (!todo.length) { if (!active) { if (started) uploadDone(u, null); else mvStatus('Upload finished — preparing stream…'); } return; }
         var n = todo.shift(); active++;
         var xhr = new XMLHttpRequest();
         xhr.open('PUT', apiBase() + '/upload/' + encodeURIComponent(u.id) + '?part=' + n);
@@ -477,7 +480,8 @@
           if (xhr.status !== 200) { if (xhr.status === 409) { todo.push(n); return setTimeout(next, 500); } failed = true; return retryUpload(u); }
           doneBytes += Math.min(partSize, u.file.size - n * partSize); progress(); u.tries = 0;
           var j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
-          if (j && j.media) return uploadDone(u, j.media);
+          if (j && j.media && !started) { started = true; onMedia(j.media); }
+          if (j && j.media && !todo.length && !active) return uploadDone(u, null);
           next();
         };
         xhr.onerror = xhr.ontimeout = function () { active--; delete inflight[n]; if (!failed) { failed = true; retryUpload(u); } };
@@ -488,7 +492,7 @@
     }
     function uploadDone(u, media) {
       if (upload === u) upload = null;
-      $('upBox').classList.add('hidden'); mvStatus('Upload complete'); onMedia(media);
+      $('upBox').classList.add('hidden'); mvStatus('Upload complete'); if (media) onMedia(media);
     }
 
     // ---------- Tabs ----------
