@@ -1,0 +1,132 @@
+# 🍿 BingeWatch
+
+**Watch movies together, in sync, from anywhere — on phones, tablets or laptops.**
+One person has the movie; everyone watches it in sync, with chat and reactions.
+Your own computer is the server. No accounts, no cloud storage, and nothing is kept when the movie ends.
+
+![tests](https://github.com/OWNER/bingewatch/actions/workflows/ci.yml/badge.svg)
+
+<p align="center"><img src="docs/screenshot-phone.png" width="300" alt="BingeWatch room on a phone"></p>
+
+## Features
+
+- **🎬 Movie mode (Netflix-style)** — upload a movie from any device (or pick one already on the host). The host
+  transcodes it on the fly into adaptive HLS (240p → 1080p); every viewer automatically gets the best quality their
+  connection allows.
+- **⏯ Perfect sync** — play, pause, seek and speed changes apply on every screen. A late joiner lands exactly where
+  everyone is. Drift is corrected continuously and invisibly.
+- **⚡ Zero-wait playback** — first frame in ~0.3 s; the host encodes minutes ahead of playback, so seeking and
+  watching never wait. If one viewer's buffer runs low, the room pauses for them instead of drifting apart.
+- **💬 Chat & reactions** — side panel on desktop, bottom sheet on phones, floating emoji, and a phone cinema mode
+  with a chat overlay in landscape.
+- **📁 Other sources** — both have the same file (*Local file*), a *YouTube* link, a phone-to-phone relay
+  (*Share my movie*), or a 3-2-1 synced countdown for any other app (*Other app*).
+- **🔒 Private by design** — no database and no accounts. Rooms live in memory; **End movie & wipe** deletes the
+  uploaded movie, every transcoded segment and the chat history immediately. Per-member access tokens on every stream.
+
+## Quick start
+
+Requirements: **Node.js 20+**, **ffmpeg** (for Movie mode), and **cloudflared** (to share over the internet).
+
+```sh
+brew install node ffmpeg cloudflared     # macOS; use your package manager elsewhere
+git clone https://github.com/OWNER/bingewatch.git && cd bingewatch
+npm install
+./scripts/share.sh
+```
+
+`share.sh` starts the server and a free Cloudflare quick tunnel, then prints:
+
+```
+Send this link: https://something-random.trycloudflare.com
+```
+
+1. Open the link, enter your name and tap **Create room**.
+2. Tap **Share link** and send it to your partner — they open it in Safari or Chrome on their phone.
+3. **Movie → Upload from this device** (over Wi-Fi is fastest) or **Pick from Mac** (files in `./movies`).
+4. Watch. When you're done, tap **End movie & wipe**.
+
+The link works while the host machine is on and `share.sh` is running. Local only: `npm start` → http://localhost:8080.
+
+## How it works
+
+```
+ ┌────────────┐   upload (chunked, resumable)   ┌──────────────────────────────┐
+ │ Phone A    │ ──────────────────────────────▶ │ Host (your Mac)               │
+ │ (has file) │                                 │  Express + WebSocket server   │
+ └─────┬──────┘                                 │  ffmpeg workers (HW encoder)  │
+       │  HLS segments, best quality per link   │  sliding-window segment store │
+       ◀────────────────────────────────────────│  in-memory rooms, no DB       │
+ ┌─────┴──────┐                                 └──────────────┬───────────────┘
+ │ Phone B    │ ◀──── play/pause/seek/chat (WebSocket) ────────┘   exposed via Cloudflare Tunnel
+ └────────────┘
+```
+
+**Synchronisation**
+- The server holds the authoritative playback state `{playing, t, rate, at}` and broadcasts every change.
+- Clients estimate their clock offset to the server with ping/pong (NTP-style, lowest-RTT samples) and compute the
+  expected position by **dead reckoning**: `t + (serverNow − at) × rate`.
+- Drift correction is a feedback loop: 0.15–0.5 s → nudge playback rate ±5 % (imperceptible); > 0.5 s → hard seek.
+- Echo suppression stops remotely-applied changes from bouncing back as new commands.
+
+**Streaming**
+- **HLS adaptive bitrate**: 4-second segments in up to five renditions; hls.js (or native HLS on iOS) switches quality
+  per viewer based on measured throughput.
+- **On-demand, hardware-accelerated transcoding**: ffmpeg with Apple VideoToolbox (libx264 fallback). Playlists are
+  generated up front from the duration; segments are produced on request and **pre-warmed** ahead of playback.
+- **Sliding window + dynamic cleaning**: the host keeps ~10 minutes ahead and ~5 minutes behind the viewers and deletes
+  everything else, under a hard per-room disk budget. Seeking to an unencoded point starts the lowest rendition first.
+- **Back-pressure**: a viewer whose buffer drops below 2 s pauses the whole room until they have 8 s again.
+
+**Reliability & security**
+- Token-bucket rate limiting, payload and field size caps, path-traversal protection, per-member stream tokens.
+- WebSocket heartbeats evict dead mobile clients; clients reconnect with exponential backoff and rejoin.
+- No disk writes outside `./.runtime/<room>` (deleted on end), no user content in logs, `Cache-Control: no-store`.
+
+See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the full wire protocol.
+
+## Observability & testing
+
+```sh
+npm test                    # server integration tests (WebSocket, relay, HLS, cleanup)
+npm run e2e                 # 3 simulated viewers: upload → HLS, seek, late join, 1 Mbps link, leak check
+BW_METRICS=1 npm start      # JSON metrics every 5 s (no user content) …
+./scripts/monitor.sh        # … shown live: latency p50/p95, cache-hit ratio, stalls, disk, memory
+./scripts/leakcheck.sh      # after "End movie": no runtime files, no ffmpeg workers, memory back to baseline
+```
+
+Measured on an Apple M2 (localhost): first frame ≈ 0.3 s, seek-to-play ≈ 1.2 s, A/B drift after seek 0.00 s,
+runtime disk back to 0 B and no leaked workers after **End movie & wipe**.
+
+## Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `8080` | HTTP/WebSocket port |
+| `BW_MOVIES_DIR` | `./movies` | Movies offered by **Pick from Mac** (never deleted) |
+| `BW_METRICS` | off | `1` writes metrics JSON lines for `monitor.sh` |
+
+## Project layout
+
+```
+server/      Express + ws server: rooms & sync (index.js), HLS transcoding (media.js), uploads, metrics, tests
+public/      Vanilla HTML/CSS/JS client — no build step; hls.js vendored in public/vendor
+scripts/     share.sh (server + tunnel), e2e.mjs, monitor.sh, leakcheck.sh
+docs/        Protocol specification and screenshots
+```
+
+## Limitations
+
+- Apps such as Netflix or Prime can't be controlled from a web page — use **Other app** (synced countdown).
+- Movie mode quality is bounded by the host's **upload** bandwidth (≈ 5 Mbps for 720p, 10 Mbps for 1080p per viewer).
+- Formats are whatever ffmpeg can read; the output is H.264/AAC, which plays everywhere.
+
+## How it was built
+
+BingeWatch was built by an orchestrated team of AI agents: a Claude Code lead, Claude sub-agents (architect, builder,
+tester, reviewer) and OpenAI Codex, working in parallel from a shared, contract-first protocol spec with cross-model
+code review. See [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
+
+## License
+
+[MIT](LICENSE)
