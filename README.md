@@ -4,7 +4,7 @@
 One person has the movie; everyone watches it in sync, with chat and reactions.
 Your own computer is the server. No accounts, no cloud storage, and nothing is kept when the movie ends.
 
-![tests](https://github.com/secretJod/bingewatch/actions/workflows/ci.yml/badge.svg)
+![tests](https://github.com/secretJod/BingeWatch/actions/workflows/ci.yml/badge.svg)
 
 <p align="center"><img src="docs/screenshot-phone.png" width="300" alt="BingeWatch room on a phone"></p>
 
@@ -32,7 +32,7 @@ Requirements: **Node.js 20+**, **ffmpeg** (for Movie mode), and **cloudflared** 
 
 ```sh
 brew install node ffmpeg cloudflared     # macOS; use your package manager elsewhere
-git clone https://github.com/secretJod/bingewatch.git && cd bingewatch
+git clone https://github.com/secretJod/BingeWatch.git && cd bingewatch
 npm install
 ./scripts/share.sh
 ```
