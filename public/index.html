@@ -3,115 +3,156 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#16131c">
+<meta name="theme-color" content="#0b0a10">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>BingeWatch</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M7 8l5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
+  <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2M9 9h.01M15 9h.01"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
+  <symbol id="i-cast" viewBox="0 0 24 24"><path d="M4 18a2 2 0 0 1 2 2M4 14a6 6 0 0 1 6 6M4 10a10 10 0 0 1 10 10M4 6V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></symbol>
+  <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-7z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
+  <symbol id="i-user-x" viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 12-4.9M17 15l4 4M21 15l-4 4"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/></symbol>
+</svg>
+
 <section id="landing" class="landing hidden">
-  <h1>Binge<span>Watch</span></h1>
-  <p class="sub">Watch together, in sync, from any device.</p>
-  <label>Your name<input id="nameInput" maxlength="24" autocomplete="nickname" placeholder="e.g. Sam"></label>
-  <button id="createBtn" class="btn primary">Create room</button>
-  <div class="row">
-    <input id="codeInput" maxlength="6" placeholder="CODE" autocapitalize="characters" autocomplete="off">
-    <button id="joinBtn" class="btn">Join with code</button>
+  <div class="landing-glow" aria-hidden="true"></div>
+  <div class="landing-card">
+    <div class="brand"><span class="brand-mark"><svg class="ic"><use href="#i-play"/></svg></span>Binge<span>Watch</span></div>
+    <h1 class="tagline">Movie night, together.</h1>
+    <p class="sub">Watch in perfect sync with friends on any phone, tablet or laptop. Private rooms, nothing kept.</p>
+    <label class="field"><span>Display name</span><input id="nameInput" maxlength="24" autocomplete="nickname" placeholder="e.g. Sam"></label>
+    <button id="createBtn" class="btn primary block">Create Room</button>
+    <div class="divider"><span>or join a room</span></div>
+    <div class="row">
+      <input id="codeInput" maxlength="6" placeholder="Room code" autocapitalize="characters" autocomplete="off" aria-label="Room code">
+      <button id="joinBtn" class="btn">Join Room</button>
+    </div>
+    <p id="landingErr" class="err" role="alert"></p>
   </div>
-  <p id="landingErr" class="err"></p>
 </section>
 
 <section id="room" class="room hidden">
   <header class="topbar">
-    <a href="/" class="logo">B<span>W</span></a>
-    <span id="roomCode" class="code"></span>
-    <span id="connStatus" class="conn">connecting</span>
-    <button id="shareBtn" class="btn small">Share link</button>
-    <button id="cinemaBtn" class="btn small">⛶ Cinema</button>
-    <button id="endBtn" class="btn small" title="Stop for everyone and wipe all room data">End movie &amp; wipe</button>
-    <button id="forgetBtn" class="btn small" title="Remove your saved name from this device">Forget me</button>
-    <button id="chatToggle" class="btn small mobile-only">Chat <span id="unread" class="badge hidden">0</span></button>
+    <a href="/" class="logo" aria-label="BingeWatch home"><span class="brand-mark sm"><svg class="ic"><use href="#i-play"/></svg></span><span class="logo-text">Binge<span>Watch</span></span></a>
+    <div class="roominfo"><span id="roomCode" class="code"></span><span id="connStatus" class="conn">connecting</span></div>
+    <div class="actions">
+      <button id="shareBtn" class="btn small primary" title="Invite friends"><svg class="ic"><use href="#i-share"/></svg><span class="lbl">Invite</span></button>
+      <button id="cinemaBtn" class="btn small icon" title="Full Screen" aria-label="Full Screen"><svg class="ic"><use href="#i-expand"/></svg></button>
+      <button id="chatToggle" class="btn small icon mobile-only" aria-label="Chat"><svg class="ic"><use href="#i-chat"/></svg><span id="unread" class="badge hidden">0</span></button>
+      <div class="menu-wrap">
+        <button id="moreBtn" class="btn small icon" aria-label="More options" aria-haspopup="menu" aria-expanded="false"><svg class="ic"><use href="#i-more"/></svg></button>
+        <div id="moreMenu" class="menu hidden" role="menu">
+          <button id="forgetBtn" class="menu-item" role="menuitem"><svg class="ic"><use href="#i-user-x"/></svg><span><b>Clear Saved Name</b><small>Remove your saved name from this device</small></span></button>
+          <button id="endBtn" class="menu-item danger" role="menuitem"><svg class="ic"><use href="#i-stop"/></svg><span><b>End Session</b><small>Ends playback for everyone and deletes room data</small></span></button>
+        </div>
+      </div>
+    </div>
   </header>
 
   <main class="stage">
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-mode="movie">Movie</button>
-      <button class="tab" data-mode="file">Local file</button>
-      <button class="tab" data-mode="youtube">YouTube</button>
-      <button class="tab" data-mode="other">Other app</button>
+    <nav class="tabs" role="tablist" aria-label="Video source">
+      <button class="tab active" data-mode="movie" role="tab"><svg class="ic"><use href="#i-film"/></svg><span>Room Stream</span></button>
+      <button class="tab" data-mode="file" role="tab"><svg class="ic"><use href="#i-folder"/></svg><span>Local File</span></button>
+      <button class="tab" data-mode="youtube" role="tab"><svg class="ic"><use href="#i-play"/></svg><span>YouTube</span></button>
+      <button class="tab" data-mode="other" role="tab"><svg class="ic"><use href="#i-cast"/></svg><span>Other App</span></button>
     </nav>
 
     <div class="pane" data-pane="movie">
       <div class="playerbox"><video id="hlsVideo" playsinline webkit-playsinline controls preload="auto"></video>
         <span id="qBadge" class="qbadge hidden">auto</span></div>
-      <div class="row movie-row">
-        <label class="btn primary filebtn">Upload from this device<input id="uploadInput" type="file" accept="video/*"></label>
-        <button id="macListBtn" class="btn">Pick from Mac</button>
-        <select id="qSelect" class="hidden" aria-label="Quality"><option value="-1">Auto quality</option></select>
+      <div class="card controls">
+        <div class="row movie-row">
+          <label class="btn primary filebtn"><svg class="ic"><use href="#i-upload"/></svg>Upload Video<input id="uploadInput" type="file" accept="video/*"></label>
+          <button id="macListBtn" class="btn"><svg class="ic"><use href="#i-folder"/></svg>Browse Mac</button>
+          <select id="qSelect" class="hidden" aria-label="Quality"><option value="-1">Auto quality</option></select>
+        </div>
+        <div id="upBox" class="upbox hidden"><div class="up-top"><span id="upText" class="up-text"></span><button id="upCancel" class="btn small ghost">Cancel Upload</button></div><progress id="upBar" max="1" value="0"></progress></div>
+        <ul id="macList" class="maclist hidden"></ul>
+        <p id="movieStatus" class="status"></p>
+        <p id="movieWarn" class="warn hidden"></p>
+        <p class="hint">Upload a video or choose one from the Mac. Playback quality adjusts automatically and can start while it uploads.</p>
       </div>
-      <div id="upBox" class="hidden"><progress id="upBar" max="1" value="0"></progress> <span id="upText"></span>
-        <button id="upCancel" class="btn small">Cancel</button></div>
-      <ul id="macList" class="maclist hidden"></ul>
-      <p id="movieStatus" class="hint"></p>
-      <p class="hint">One person uploads the movie (upload over Wi-Fi is fastest) or picks one already on the Mac — then everyone streams it in the best quality their connection allows.</p>
-      <p id="movieWarn" class="warn hidden"></p>
     </div>
 
     <div class="pane hidden" data-pane="file">
       <div class="playerbox"><video id="video" playsinline webkit-playsinline controls preload="metadata"></video></div>
-      <label class="btn filebtn">Choose video file<input id="fileInput" type="file" accept="video/*"></label>
-      <button id="shareFileBtn" class="btn primary hidden">Share it with the room (they don't need the file)</button>
-      <button id="stopShareBtn" class="btn hidden">Stop sharing</button>
-      <p id="shareStatus" class="warn hidden"></p>
-      <p id="bufInfo" class="hint hidden"></p>
-      <p class="hint">Everyone picks the same file on their own device — or one person taps <b>Share</b> and streams it to the room. Nothing is stored on the server.</p>
-      <p id="fileWarn" class="warn hidden"></p>
+      <div class="card controls">
+        <div class="row wrap">
+          <label class="btn filebtn"><svg class="ic"><use href="#i-folder"/></svg>Choose File<input id="fileInput" type="file" accept="video/*"></label>
+          <button id="shareFileBtn" class="btn primary hidden"><svg class="ic"><use href="#i-share"/></svg>Start Stream</button>
+          <button id="stopShareBtn" class="btn hidden"><svg class="ic"><use href="#i-stop"/></svg>Stop Stream</button>
+        </div>
+        <p id="shareStatus" class="warn hidden"></p>
+        <p id="bufInfo" class="status hidden"></p>
+        <p id="fileWarn" class="warn hidden"></p>
+        <p class="hint">Everyone selects the same video on their device — or one person taps <b>Start Stream</b> and keeps this page open while the room watches. Nothing is stored on the server.</p>
+      </div>
     </div>
 
     <div class="pane hidden" data-pane="youtube">
       <div class="playerbox"><div id="ytPlayer"></div></div>
-      <div class="row">
-        <input id="ytUrl" placeholder="Paste YouTube link" inputmode="url">
-        <button id="ytLoad" class="btn primary">Load</button>
+      <div class="card controls">
+        <div class="row">
+          <input id="ytUrl" placeholder="Paste a YouTube link" inputmode="url" aria-label="YouTube link">
+          <button id="ytLoad" class="btn primary">Load Video</button>
+        </div>
       </div>
     </div>
 
     <div class="pane hidden" data-pane="other">
-      <div class="explain">
-        <h3>Watching in Netflix, Prime or another app?</h3>
-        <p>We can't control other apps. Instead: everyone opens the same title, pauses at the start (or the same spot), then someone taps <b>Sync start</b>. Press play in your app when the countdown hits <b>GO</b>.</p>
-        <p>Drifted apart? Share where you are and adjust by hand.</p>
+      <div class="card explain">
+        <div class="explain-icon"><svg class="ic"><use href="#i-cast"/></svg></div>
+        <h3>Watching on Netflix, Prime Video or another app?</h3>
+        <p>Open the same title and pause at the same point. Tap <b>Start Countdown</b>, then press play in your app when it ends.</p>
       </div>
-      <div class="row">
-        <button id="cdBtn" class="btn primary big">Sync start (3-2-1)</button>
-      </div>
-      <div class="row">
-        <input id="posInput" placeholder="mm:ss or h:mm:ss" inputmode="numeric">
-        <button id="posBtn" class="btn">Share "I'm at"</button>
+      <div class="card controls">
+        <button id="cdBtn" class="btn primary big"><svg class="ic"><use href="#i-timer"/></svg>Start Countdown</button>
+        <p class="label">Drifted apart? Send your playback time</p>
+        <div class="row">
+          <input id="posInput" placeholder="0:00 or 1:02:30" inputmode="text" autocomplete="off" aria-label="Playback time">
+          <button id="posBtn" class="btn"><svg class="ic"><use href="#i-pin"/></svg>Send Timestamp</button>
+        </div>
       </div>
     </div>
 
-    <div class="reactions">
-      <button data-emoji="😂">😂</button><button data-emoji="😍">😍</button><button data-emoji="😱">😱</button>
-      <button data-emoji="👏">👏</button><button data-emoji="🔥">🔥</button><button data-emoji="😭">😭</button>
+    <div class="reactions" aria-label="Reactions">
+      <button data-emoji="😂" aria-label="Laugh">😂</button><button data-emoji="😍" aria-label="Love">😍</button><button data-emoji="😱" aria-label="Shocked">😱</button>
+      <button data-emoji="👏" aria-label="Applaud">👏</button><button data-emoji="🔥" aria-label="Fire">🔥</button><button data-emoji="😭" aria-label="Cry">😭</button>
     </div>
     <div class="fabs">
-      <button id="fabReact" class="fab" aria-label="Reactions">😊</button>
-      <button id="fabChat" class="fab" aria-label="Chat">💬<span id="fabUnread" class="badge hidden">0</span></button>
-      <button id="fabCine" class="fab" aria-label="Cinema">⛶</button>
+      <button id="fabReact" class="fab" aria-label="Reactions"><svg class="ic"><use href="#i-smile"/></svg></button>
+      <button id="fabChat" class="fab" aria-label="Chat"><svg class="ic"><use href="#i-chat"/></svg><span id="fabUnread" class="badge hidden">0</span></button>
+      <button id="fabCine" class="fab" aria-label="Exit full screen"><svg class="ic"><use href="#i-expand"/></svg></button>
     </div>
     <div id="bubbles" class="bubbles"></div>
-    <div class="members"><h4>Watching</h4><ul id="memberList"></ul></div>
+    <div class="members card"><h4><svg class="ic"><use href="#i-users"/></svg>Participants</h4><ul id="memberList"></ul></div>
   </main>
 
-  <aside id="chatPanel" class="chat">
-    <div class="chat-head"><span>Chat</span><button id="chatClose" class="btn small mobile-only">Close</button></div>
+  <aside id="chatPanel" class="chat" aria-label="Chat">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="chat-head"><span>Chat</span><button id="chatClose" class="btn small icon ghost mobile-only" aria-label="Close Chat"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <ul id="chatLog"></ul>
-    <form id="chatForm"><input id="chatInput" maxlength="500" placeholder="Say something" autocomplete="off"><button class="btn primary">Send</button></form>
+    <form id="chatForm"><input id="chatInput" maxlength="500" placeholder="Write a message" autocomplete="off" aria-label="Message"><button class="btn primary icon" aria-label="Send"><svg class="ic"><use href="#i-send"/></svg></button></form>
   </aside>
 <div id="countdown" class="overlay hidden"><div id="cdNum"></div></div>
 <div id="floaters"></div>
-<div id="toast" class="toast hidden"></div>
+<div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 </section>
 
 <script src="/vendor/hls.min.js"></script>
