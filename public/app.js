@@ -500,7 +500,7 @@
         xhr.send(u.file.slice(n * partSize, Math.min(u.file.size, (n + 1) * partSize)));
         u.xhrs = (u.xhrs || []).concat(xhr);
       }
-      next(); next(); // 2 parts in flight
+      for (var k = 0; k < 4; k++) next(); // 4 parts in flight: fills a phone's upload link
     }
     function uploadDone(u, media) {
       if (upload === u) upload = null;

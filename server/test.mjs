@@ -441,7 +441,7 @@ test('resumes HLS uploads, encodes a cold seek, evicts old segments, and wipes t
     const firstVariant = masterLines.findIndex((line) => line.startsWith('#EXT-X-STREAM-INF:'));
     assert.deepEqual(masterLines.filter((line) => line.startsWith('#EXT-X-STREAM-INF:')), [
       '#EXT-X-STREAM-INF:BANDWIDTH=477000,RESOLUTION=426x240',
-      '#EXT-X-STREAM-INF:BANDWIDTH=858000,RESOLUTION=640x360'
+      '#EXT-X-STREAM-INF:BANDWIDTH=1146000,RESOLUTION=640x360'
     ]);
     const variantUrl = new URL(masterLines[firstVariant + 1], base + media.url);
     const playlist = await (await fetch(variantUrl)).text();

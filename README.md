@@ -11,7 +11,7 @@ Your own computer is the server. No accounts, no cloud storage, and nothing is k
 ## Features
 
 - **🎬 Movie mode (Netflix-style)** — upload a movie from any device (or pick one already on the host). The host
-  transcodes it on the fly into adaptive HLS (240p → 1080p); every viewer automatically gets the best quality their
+  transcodes it on the fly into adaptive HLS (240p, 480p, 1080p, plus the source height when it falls between); every viewer automatically gets the best quality their
   connection allows.
 - **📤 Watch while uploading** — playback starts after the first ~24 MB arrive; the upload keeps running ahead of
   you. Jumping past the uploaded point just shows loading until it catches up.
@@ -72,7 +72,7 @@ The link works while the host machine is on and `share.sh` is running. Local onl
 - Echo suppression stops remotely-applied changes from bouncing back as new commands.
 
 **Streaming**
-- **HLS adaptive bitrate**: 4-second segments in up to five renditions; hls.js (or native HLS on iOS) switches quality
+- **HLS adaptive bitrate**: 4-second segments in up to three or four renditions; hls.js (or native HLS on iOS) switches quality
   per viewer based on measured throughput.
 - **On-demand, hardware-accelerated transcoding**: ffmpeg with Apple VideoToolbox (libx264 fallback). Playlists are
   generated up front from the duration; segments are produced on request and **pre-warmed** ahead of playback.
