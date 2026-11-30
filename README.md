@@ -130,7 +130,7 @@ docs/        Protocol specification and screenshots
 
 BingeWatch was built by an orchestrated team of AI agents: a Claude Code lead, Claude sub-agents (architect, builder,
 tester, reviewer) and OpenAI Codex, working in parallel from a shared, contract-first protocol spec with cross-model
-code review. See [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md).
+code review. See [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 
