@@ -4,6 +4,7 @@ const path = require('node:path');
 function startMetrics(rooms, stats) {
   if (process.env.BW_METRICS !== '1') return { segment() {}, stop() {} };
   const file = path.resolve(__dirname, '../.agents/logs/metrics.jsonl');
+  fs.mkdirSync(path.dirname(file), { recursive: true }); // fresh clones and CI have no .agents/
   let hits = 0;
   let requests = 0;
   let latency = [];
