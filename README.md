@@ -11,7 +11,7 @@ Your own computer is the server. No accounts, no cloud storage, and nothing is k
 ## Features
 
 - **🎬 Movie mode (Netflix-style)** — upload a movie from any device (or pick one already on the host). The host
-  transcodes it on the fly into adaptive HLS (240p → 1080p); every viewer automatically gets the best quality their
+  transcodes it on the fly into adaptive HLS (240p, 480p, 1080p, plus the source height when it falls between); every viewer automatically gets the best quality their
   connection allows.
 - **📤 Watch while uploading** — playback starts after the first ~24 MB arrive; the upload keeps running ahead of
   you. Jumping past the uploaded point just shows loading until it catches up.
@@ -72,7 +72,7 @@ The link works while the host machine is on and `share.sh` is running. Local onl
 - Echo suppression stops remotely-applied changes from bouncing back as new commands.
 
 **Streaming**
-- **HLS adaptive bitrate**: 4-second segments in up to five renditions; hls.js (or native HLS on iOS) switches quality
+- **HLS adaptive bitrate**: 4-second segments in up to three or four renditions; hls.js (or native HLS on iOS) switches quality
   per viewer based on measured throughput.
 - **On-demand, hardware-accelerated transcoding**: ffmpeg with Apple VideoToolbox (libx264 fallback). Playlists are
   generated up front from the duration; segments are produced on request and **pre-warmed** ahead of playback.
@@ -123,7 +123,7 @@ docs/        Protocol specification and screenshots
 - Apps such as Netflix or Prime can't be controlled from a web page — use **Other app** (synced countdown).
 - Movie mode quality is bounded by the host's **upload** bandwidth (≈ 5 Mbps for 720p, 10 Mbps for 1080p per viewer).
 - Uploaded movies up to **8 GB** (≈ 2 h at high quality); the host keeps 3 GB of disk free. Rooms are wiped
-  3 minutes after the movie ends, when everyone leaves, or on **End movie & wipe**.
+  3 minutes after the movie ends, 5 minutes after everyone leaves, or on **End movie & wipe**.
 - Formats are whatever ffmpeg can read; the output is H.264/AAC, which plays everywhere.
 
 ## How it was built

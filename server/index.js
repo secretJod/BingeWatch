@@ -10,6 +10,7 @@ const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ23456789';
 const roomCode = /^[A-Z2-9]{6}$/;
 const publicDir = path.resolve(__dirname, '../public');
 const roomLifetime = 10 * 60 * 1000;
+const emptyMovieGrace = 5 * 60 * 1000;
 const maxChunk = 1024 * 1024;
 const maxCache = 128 * maxChunk;
 const maxInFlight = 4;
@@ -369,7 +370,12 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
       room.shared?.positions.delete(socket);
       if (room.shared?.host === socket) endShare(room);
       if (room.members.size) broadcast(room, presence(room));
-      else if (room.movieEnded || room.media) deleteRoom(room);
+      // Phones drop the socket while picking a large file or when the screen locks, so wait
+      // before wiping a room with a movie; rejoining within the grace period cancels it.
+      else if (room.movieEnded || room.media) {
+        room.expiry = setTimeout(() => deleteRoom(room), emptyMovieGrace);
+        room.expiry.unref();
+      }
       else expireWhenEmpty(room);
       room = undefined;
     }
