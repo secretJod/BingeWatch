@@ -1,5 +1,0 @@
-# Project-local Codex config (BingeWatch)
-approval_policy = "on-request"
-sandbox_mode = "workspace-write"
-[history]
-persistence = "none"

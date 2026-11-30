@@ -12,3 +12,13 @@ movies/
 
 # OS
 .DS_Store
+
+# AI-agent team tooling (kept locally, not part of the app)
+scripts/agent-pane.sh
+scripts/ask-codex.sh
+scripts/done-watcher.sh
+scripts/queue.sh
+scripts/team.sh
+AGENTS.md
+.codex/
+.claude/agents/
