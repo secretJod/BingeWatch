@@ -512,3 +512,63 @@ test('resumes HLS uploads, encodes a cold seek, evicts old segments, and wipes t
     for (let i = 0; i < 100 && workerPids().length; i++) await delay(20);
     assert.deepEqual(workerPids(), []);
   });
+
+test('relays rtc signalling to one peer and clears tab media when the host leaves', { timeout: 5000 }, async (t) => {
+  const { connect } = await startServer(t);
+  const room = 'TABSHR';
+  const [host, a, b] = [connect(), connect(), connect()];
+  await Promise.all([host.ready, a.ready, b.ready]);
+  host.send({ type: 'join', room, name: 'Host' });
+  const hostId = (await host.receive('welcome')).you.id;
+  a.send({ type: 'join', room, name: 'A' });
+  const aId = (await a.receive('welcome')).you.id;
+  b.send({ type: 'join', room, name: 'B' });
+  await b.receive('welcome');
+
+  host.send({ type: 'tab-share', live: true, name: 'My tab' });
+  const media = await a.receive('media');
+  assert.deepEqual(media, { type: 'media', from: hostId, kind: 'tab', id: hostId, name: 'My tab' });
+  assert.deepEqual(await b.receive('media'), media);
+
+  host.send({ type: 'rtc', to: aId, data: { sdp: 'offer' } });
+  assert.deepEqual(await a.receive('rtc'), { type: 'rtc', from: hostId, data: { sdp: 'offer' } });
+  a.send({ type: 'rtc', to: hostId, data: { sdp: 'answer' } });
+  assert.deepEqual(await host.receive('rtc'), { type: 'rtc', from: aId, data: { sdp: 'answer' } });
+
+  host.send({ type: 'rtc', to: 'nobody', data: {} });
+  assert.equal((await host.receive('error')).message, 'Unknown rtc peer');
+  host.send({ type: 'rtc', to: aId, data: 'x'.repeat(5000) });
+  assert.equal((await host.receive('error')).message, 'JSON message too large');
+  await delay(50);
+  assert.equal(b.messages.filter((m) => m.type === 'rtc').length, 0);
+
+  // A late joiner sees the live tab in welcome.
+  const c = connect();
+  await c.ready;
+  c.send({ type: 'join', room, name: 'C' });
+  assert.equal((await c.receive('welcome')).media.kind, 'tab');
+
+  host.socket.close();
+  assert.deepEqual(await a.receive('media'), { type: 'media', kind: 'none' });
+  c.send({ type: 'join', room, name: 'C2' });
+  assert.equal((await c.receive('welcome')).media, null);
+});
+
+test('stopping a tab share clears media; non-hosts cannot stop it', { timeout: 5000 }, async (t) => {
+  const { connect } = await startServer(t);
+  const room = 'TABSTP';
+  const [host, a] = [connect(), connect()];
+  await Promise.all([host.ready, a.ready]);
+  host.send({ type: 'join', room, name: 'Host' });
+  await host.receive('welcome');
+  a.send({ type: 'join', room, name: 'A' });
+  await a.receive('welcome');
+  host.send({ type: 'tab-share', live: true });
+  assert.equal((await a.receive('media')).name, 'Shared tab');
+  a.send({ type: 'tab-share', live: false });
+  a.send({ type: 'tab-share', live: 'yes' });
+  assert.equal((await a.receive('error')).message, 'Invalid tab share');
+  assert.equal(a.messages.filter((m) => m.type === 'media').length, 0);
+  host.send({ type: 'tab-share', live: false });
+  assert.deepEqual(await a.receive('media'), { type: 'media', kind: 'none' });
+});

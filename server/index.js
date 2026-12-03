@@ -301,6 +301,13 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
     room.state = { from: null, playing: false, t: 0, rate: 1, at: Date.now() };
   }
 
+  // A live tab share ends when its host stops sharing or leaves the room.
+  function endTab(room, hostId) {
+    if (room.media?.kind !== 'tab' || room.media.id !== hostId) return;
+    room.media = null;
+    broadcast(room, { type: 'media', kind: 'none' });
+  }
+
   function endShare(room) {
     const share = room.shared;
     if (!share) return;
@@ -369,6 +376,7 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
       hls.leave(room, socket);
       room.shared?.positions.delete(socket);
       if (room.shared?.host === socket) endShare(room);
+      endTab(room, member?.id);
       if (room.members.size) broadcast(room, presence(room));
       // Phones drop the socket while picking a large file or when the screen locks, so wait
       // before wiping a room with a movie; rejoining within the grace period cancels it.
@@ -496,6 +504,30 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
           hls.deactivate(room);
           room.media = { type: 'media', from, kind, id, name, duration };
           broadcast(room, room.media);
+          break;
+        }
+        case 'tab-share': {
+          const { live } = message;
+          const name = typeof message.name === 'string' ? message.name.trim().slice(0, 200) : '';
+          if (typeof live !== 'boolean') return fail('Invalid tab share');
+          if (!live) {
+            endTab(room, from);
+            break;
+          }
+          endShare(room);
+          hls.deactivate(room);
+          room.state = { from: null, playing: false, t: 0, rate: 1, at: now };
+          room.media = { type: 'media', from, kind: 'tab', id: from, name: name || 'Shared tab' };
+          broadcast(room, room.media);
+          break;
+        }
+        case 'rtc': {
+          const { to, data } = message;
+          if (typeof to !== 'string' || to === from || !data || typeof data !== 'object') return fail('Invalid rtc message');
+          const target = [...room.members].find(([, peer]) => peer.id === to)?.[0];
+          if (!target) return fail('Unknown rtc peer');
+          // data size is bounded by the maxJson check on the whole message above
+          send(target, { type: 'rtc', from, data });
           break;
         }
         case 'control': {

@@ -122,3 +122,24 @@ Server -> client:
 - Room start: when a member joins while a movie is ready, the server has already warmed the current position ±.
 - Metrics must include: time-to-first-frame, seek-to-play latency, "segments served from ready cache" ratio (target >99%),
   stall count per viewer (target 0).
+
+## v4: Share Tab (WebRTC tab capture)
+- Client -> server `tab-share` {live:true, name} (host, after `getDisplayMedia`): server ends any relay share and HLS
+  movie, resets `state`, sets `room.media = {type:"media", from, kind:"tab", id:<host member id>, name}` and broadcasts it
+  (also in `welcome.media` for late joiners). `tab-share` {live:false} from the host, or the host leaving, sets
+  `room.media = null` and broadcasts `media` {kind:"none"}.
+- Client -> server `rtc` {to:<memberId>, data:<object>} -> relayed ONLY to that member as `rtc` {from, data}.
+  `to` must be another member of the room; the whole message is bounded by the 4 KiB JSON limit.
+- Client framing inside `data` (server does not inspect it): `{id, i, n, s}` = piece `i` of `n` of a JSON string
+  (split at 1500 chars, sends paced ≤10/s to respect the rate limit). The reassembled object is one of
+  `{g, sdp}` (offer host->viewer / answer viewer->host, `g` = connection generation), `{g, ice:[candidates]}`
+  (batched every 250 ms), `{want:1}` (viewer asks the host for a fresh offer: late join, failure), `{dur}`
+  (host -> viewer: duration of the tab's video, for the seek bar).
+- One RTCPeerConnection per viewer, host sends the offer to every member on start and to each new member.
+  ICE servers: `stun:stun.cloudflare.com:3478` only. Capture: 720p ideal, 30 fps, tab audio.
+- Remote control reuses `control`/`state`. The host page bridges to the "BingeWatch Tab Control" extension via
+  `window.postMessage`: page -> ext `{source:"bw-page", kind:"command", action:"play"|"pause"|"seek", t?}` when a
+  `state` from someone else arrives; ext -> page `{source:"bw-ext", kind:"hello", version}`,
+  `{source:"bw-ext", kind:"event", action, t, playing, duration}` (-> `control`, echoes of just-applied commands
+  suppressed for 1.5 s) and `{source:"bw-ext", kind:"position", t, playing, duration}` every 1 s (-> `position`).
+  BingeWatch pages carry `<meta name="bingewatch" content="1">` so the extension can find them.

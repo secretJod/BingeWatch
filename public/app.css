@@ -234,3 +234,5 @@ select{width:auto;appearance:none;-webkit-appearance:none;padding-right:14px;cur
 #room.cine .chat-head{padding:6px 10px;min-height:44px}
 #room.cine #chatForm{padding:6px}
 #room.cine #floaters,#room.cine .overlay,#room.cine .toast{position:absolute}
+#tabSeek{flex:1;min-width:0}
+#tabVideo{background:#000}

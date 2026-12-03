@@ -507,6 +507,203 @@
       $('upBox').classList.add('hidden'); mvStatus('Upload complete'); if (media) onMedia(media);
     }
 
+    // ---------- Share Tab: WebRTC tab capture + extension bridge ----------
+    var ICE = [{ urls: 'stun:stun.cloudflare.com:3478' }];
+    var tv = $('tabVideo'), canCapture = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+    var tabStream = null;      // host: captured MediaStream
+    var tabPcs = {};           // host: memberId -> {pc, g}
+    var tabView = null;        // viewer: {host, pc, g}
+    var tabPos = { t: 0, playing: false, rx: 0 }, tabDur = 0, sentDur = 0;
+    var extOk = false, extCmd = {}, extTimer = null, rtcSeq = 0, rtcIn = {}, rtcQ = [];
+    if (!canCapture) { $('tabShareBtn').classList.add('hidden'); $('tabNoSupport').classList.remove('hidden'); }
+    function tabStatus(t) { $('tabStatus').textContent = t || ''; }
+    // Signalling goes through the WebSocket. SDP can exceed the server's JSON limit, so payloads are split
+    // into pieces; sends are paced to stay under the server's message rate limit.
+    function sendRtc(to, obj) {
+      var str = JSON.stringify(obj), id = ++rtcSeq, n = Math.ceil(str.length / 1500) || 1;
+      for (var i = 0; i < n; i++) rtcQ.push({ type: 'rtc', to: to, data: { id: id, i: i, n: n, s: str.slice(i * 1500, (i + 1) * 1500) } });
+    }
+    setInterval(function () { for (var k = 0; k < 2 && rtcQ.length; k++) send(rtcQ.shift()); }, 200);
+    function onRtc(m) {
+      var d = m.data; if (!d || typeof d.s !== 'string') return;
+      var key = m.from + ':' + d.id, buf = rtcIn[key] = rtcIn[key] || [];
+      buf[d.i] = d.s;
+      for (var i = 0; i < d.n; i++) if (buf[i] == null) return;
+      delete rtcIn[key];
+      var obj; try { obj = JSON.parse(buf.join('')); } catch (e) { return; }
+      if (tabStream) hostRtc(m.from, obj); else viewerRtc(m.from, obj);
+    }
+    function batchIce(pc, to, g) {
+      var pend = [], timer = null;
+      pc.onicecandidate = function (e) {
+        if (!e.candidate) return;
+        pend.push(e.candidate.toJSON ? e.candidate.toJSON() : e.candidate);
+        if (!timer) timer = setTimeout(function () { timer = null; var c = pend; pend = []; sendRtc(to, { g: g, ice: c }); }, 250);
+      };
+    }
+    function chain(entry, fn) { entry.q = (entry.q || Promise.resolve()).then(fn).catch(function () {}); }
+
+    // Host
+    function startTab() {
+      if (!canCapture) return;
+      if (!ws || ws.readyState !== 1) return toast('Wait for the room to reconnect.');
+      navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, height: { ideal: 720 } }, audio: true }).then(function (stream) {
+        if (tabStream) stopTab(true);
+        tabStream = stream;
+        var vt = stream.getVideoTracks()[0];
+        if (vt) vt.addEventListener('ended', function () { if (tabStream === stream) stopTab(); });
+        if (!stream.getAudioTracks().length) toast('No audio: share again and tick "Share tab audio".');
+        tv.srcObject = stream; tv.muted = true; tv.play().catch(function () {});
+        $('tabShareBtn').classList.add('hidden'); $('tabStopBtn').classList.remove('hidden'); $('tabViewer').classList.add('hidden');
+        tabStatus('Sharing your tab. Keep it open; you control playback there.');
+        if (mode !== 'tab') setMode('tab');
+        announceTab();
+        clearTimeout(extTimer);
+        extTimer = setTimeout(function () { if (tabStream && !extOk) $('tabExtNote').classList.remove('hidden'); }, 2000);
+      }, function () { tabStatus('Tab sharing was cancelled.'); });
+    }
+    function announceTab() {
+      if (!tabStream) return;
+      var vt = tabStream.getVideoTracks()[0];
+      send({ type: 'tab-share', live: true, name: ((vt && vt.label) || 'Shared tab').slice(0, 200) });
+      Object.keys(tabPcs).forEach(closeHostPc);
+      members.forEach(function (x) { if (me && x.id !== me.id) offerTo(x.id); });
+    }
+    function closeHostPc(id) { var e = tabPcs[id]; if (e) { try { e.pc.close(); } catch (er) {} delete tabPcs[id]; } }
+    function offerTo(id) {
+      closeHostPc(id);
+      var pc = new RTCPeerConnection({ iceServers: ICE }), e = tabPcs[id] = { pc: pc, g: ++rtcSeq };
+      tabStream.getTracks().forEach(function (tr) { pc.addTrack(tr, tabStream); });
+      batchIce(pc, id, e.g);
+      pc.onconnectionstatechange = function () { if (pc.connectionState === 'failed' && tabPcs[id] === e) offerTo(id); };
+      chain(e, function () {
+        return pc.createOffer().then(function (o) { return pc.setLocalDescription(o); })
+          .then(function () { sendRtc(id, { g: e.g, sdp: pc.localDescription }); if (tabDur) sendRtc(id, { dur: tabDur }); });
+      });
+    }
+    function hostRtc(from, d) {
+      if (d.want) return offerTo(from);
+      var e = tabPcs[from]; if (!e || d.g !== e.g) return;
+      if (d.sdp && d.sdp.type === 'answer') chain(e, function () { return e.pc.setRemoteDescription(d.sdp); });
+      if (d.ice) chain(e, function () { return Promise.all(d.ice.map(function (c) { return e.pc.addIceCandidate(c).catch(function () {}); })); });
+    }
+    function syncTabPeers() {
+      if (!tabStream) return;
+      var ids = members.map(function (x) { return x.id; });
+      Object.keys(tabPcs).forEach(function (id) { if (ids.indexOf(id) < 0) closeHostPc(id); });
+      ids.forEach(function (id) { if (me && id !== me.id && !tabPcs[id]) offerTo(id); });
+    }
+    function stopTab(quiet) {
+      if (!tabStream) return;
+      var s = tabStream; tabStream = null;
+      s.getTracks().forEach(function (tr) { try { tr.stop(); } catch (e) {} });
+      Object.keys(tabPcs).forEach(closeHostPc);
+      if (!quiet) send({ type: 'tab-share', live: false });
+      tv.srcObject = null; clearTimeout(extTimer); $('tabExtNote').classList.add('hidden');
+      $('tabStopBtn').classList.add('hidden'); if (canCapture) $('tabShareBtn').classList.remove('hidden');
+      tabStatus('Tab sharing stopped.');
+    }
+    $('tabShareBtn').onclick = startTab;
+    $('tabStopBtn').onclick = function () { stopTab(); };
+
+    // Host page <-> extension bridge
+    function extPost(action, t) {
+      extCmd[action] = Date.now();
+      window.postMessage({ source: 'bw-page', kind: 'command', action: action, t: t }, location.origin);
+    }
+    function tabApplyState(st) {   // someone else changed playback: drive the real <video> in the shared tab
+      if (!tabStream || !extOk) return;
+      var exp = expected(st);
+      if (Math.abs(tabPos.t + (tabPos.playing ? (Date.now() - tabPos.rx) / 1000 : 0) - exp) > 1.5) extPost('seek', exp);
+      if (st.playing !== tabPos.playing) extPost(st.playing ? 'play' : 'pause');
+    }
+    window.addEventListener('message', function (e) {
+      var d = e.data;
+      if (e.source !== window || !d || d.source !== 'bw-ext') return;
+      if (d.kind === 'hello') { extOk = true; $('tabExtNote').classList.add('hidden'); return; }
+      if (!tabStream || !isFinite(d.t) || d.t < 0) return;
+      tabPos = { t: d.t, playing: !!d.playing, rx: Date.now() };
+      if (isFinite(d.duration) && d.duration > 0) tabDur = d.duration;
+      if (d.kind === 'position') {
+        send({ type: 'position', t: d.t, playing: !!d.playing });
+        if (tabDur && Math.abs(tabDur - sentDur) > 1) { sentDur = tabDur; Object.keys(tabPcs).forEach(function (id) { sendRtc(id, { dur: tabDur }); }); }
+      } else if (d.kind === 'event' && ['play', 'pause', 'seek'].indexOf(d.action) >= 0) {
+        // echo of a command we just applied: ignore
+        if (Date.now() - (extCmd[d.action] || 0) < 1500) { delete extCmd[d.action]; return; }
+        send({ type: 'control', action: d.action, t: d.t, rate: 1 });
+        roomState = { playing: d.action === 'play' ? true : d.action === 'pause' ? false : !!d.playing, t: d.t, rate: 1, at: serverNow() };
+      }
+    });
+
+    // Viewer
+    function closeView() { if (tabView) { try { tabView.pc.close(); } catch (e) {} tabView = null; } tv.srcObject = null; }
+    function viewerRtc(from, d) {
+      if (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== from) return;
+      if (d.dur) { tabDur = d.dur; return; }
+      if (d.sdp && d.sdp.type === 'offer') {
+        closeView();
+        var pc = new RTCPeerConnection({ iceServers: ICE }), v = tabView = { host: from, pc: pc, g: d.g };
+        batchIce(pc, from, d.g);
+        pc.ontrack = function (e) { if (tabView === v) { tv.srcObject = e.streams[0] || new MediaStream([e.track]); tv.play().catch(function () {}); } };
+        pc.onconnectionstatechange = function () {
+          if (tabView !== v) return;
+          if (pc.connectionState === 'connected') tabStatus('Watching ' + memberName(from) + "'s tab.");
+          if (pc.connectionState === 'failed') { tabStatus('Connection lost. Reconnecting…'); sendRtc(from, { want: 1 }); }
+        };
+        chain(v, function () {
+          return pc.setRemoteDescription(d.sdp).then(function () { return pc.createAnswer(); })
+            .then(function (a) { return pc.setLocalDescription(a); })
+            .then(function () { sendRtc(from, { g: d.g, sdp: pc.localDescription }); });
+        });
+        return;
+      }
+      if (d.ice && tabView && tabView.g === d.g) { var v2 = tabView; chain(v2, function () { return Promise.all(d.ice.map(function (c) { return v2.pc.addIceCandidate(c).catch(function () {}); })); }); }
+    }
+    function onTabMedia(m) {
+      if (m.id === (me && me.id)) return;
+      if (tabStream) stopTab(true);
+      $('tabViewer').classList.remove('hidden');
+      tabStatus('Connecting to ' + memberName(m.from) + "'s tab…");
+      if (mode !== 'tab') setMode('tab');
+      // Ask for an offer if none arrives (e.g. we joined late or reconnected).
+      setTimeout(function () { if (roomMedia && roomMedia.kind === 'tab' && roomMedia.id === m.id && (!tabView || tabView.host !== m.id)) sendRtc(m.id, { want: 1 }); }, 3000);
+    }
+    function endTabView(msg) {
+      if (!tabView && $('tabViewer').classList.contains('hidden')) return;
+      closeView(); $('tabViewer').classList.add('hidden'); tabDur = 0; tabStatus(msg || '');
+    }
+    function tabNow() {
+      if (peerPos[roomMedia && roomMedia.id] && Date.now() - peerPos[roomMedia.id].rx < 4000) {
+        var p = peerPos[roomMedia.id]; return p.t + (p.playing ? (Date.now() - p.rx) / 1000 : 0);
+      }
+      return expected() || 0;
+    }
+    function tabControl(action, t) {
+      var playing = action === 'play' ? true : action === 'pause' ? false : !!(roomState && roomState.playing);
+      send({ type: 'control', action: action, t: Math.max(0, t), rate: 1 });
+      roomState = { playing: playing, t: Math.max(0, t), rate: 1, at: serverNow() };
+      if (roomMedia && peerPos[roomMedia.id]) peerPos[roomMedia.id] = { t: Math.max(0, t), playing: playing, rx: Date.now() };
+      renderTabBar();
+    }
+    function tabPlaying() { var p = roomMedia && peerPos[roomMedia.id]; return p && Date.now() - p.rx < 4000 ? p.playing : !!(roomState && roomState.playing); }
+    $('tabPlay').onclick = function () { tabControl(tabPlaying() ? 'pause' : 'play', tabNow()); };
+    $('tabBack').onclick = function () { tabControl('seek', tabNow() - 10); };
+    $('tabFwd').onclick = function () { tabControl('seek', tabDur ? Math.min(tabDur, tabNow() + 10) : tabNow() + 10); };
+    $('tabSeek').addEventListener('change', function () { tabControl('seek', Number(this.value)); });
+    $('tabUnmute').onclick = function () { tv.muted = !tv.muted; tv.play().catch(function () {}); this.textContent = tv.muted ? 'Tap to unmute' : 'Mute'; };
+    var seekDragging = false;
+    $('tabSeek').addEventListener('input', function () { seekDragging = true; $('tabTime').textContent = fmt(this.value) + (tabDur ? ' / ' + fmt(tabDur) : ''); });
+    $('tabSeek').addEventListener('change', function () { seekDragging = false; });
+    function renderTabBar() {
+      if (!roomMedia || roomMedia.kind !== 'tab' || tabStream) return;
+      var t = tabNow(), bar = $('tabSeek');
+      $('tabPlay').textContent = tabPlaying() ? 'Pause' : 'Play';
+      if (seekDragging) return;
+      bar.max = String(Math.max(tabDur, t, 1)); bar.value = String(t);
+      $('tabTime').textContent = fmt(t) + (tabDur ? ' / ' + fmt(tabDur) : '');
+    }
+    setInterval(renderTabBar, 1000);
+
     // ---------- Tabs ----------
     function setMode(m) {
       if (mode === m) return;
@@ -665,7 +862,12 @@
 
     // ---------- Media from room ----------
     function onMedia(m) {
-      roomMedia = m && m.kind ? m : null; if (!roomMedia) return;
+      var wasTab = roomMedia && roomMedia.kind === 'tab';
+      roomMedia = m && m.kind && m.kind !== 'none' ? m : null;
+      if (wasTab && (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== m.id)) endTabView('The tab share has ended.');
+      if (tabStream && (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== me.id)) stopTab(true);
+      if (!roomMedia) return;
+      if (m.kind === 'tab') { if (hlsId) { destroyHls(); mvStatus(''); } return onTabMedia(m); }
       if (m.kind !== 'hls' && hlsId) { destroyHls(); mvStatus(''); }
       if (m.kind === 'youtube') { $('ytUrl').value = 'https://youtu.be/' + m.id; if (mode !== 'youtube') setMode('youtube'); else ytLoad(m.id); }
       else if (m.kind === 'file') { if (mode !== 'file') setMode('file'); checkFileMatch(); }
@@ -709,19 +911,24 @@
             if (hosting) announceShare();
             else if (m.shared && m.shared.fileId) onSharedFile(m.shared);
             else if (viewing) onSharedFile({ fileId: null });
+            if (tabStream) announceTab();
             renderMembers(); break;
           case 'pong': onPong(m); break;
           case 'presence':
             var old = members.map(function (x) { return x.id; }); members = m.members || [];
             members.forEach(function (x) { if (old.indexOf(x.id) < 0 && me && x.id !== me.id) addChat(x.name + ' joined', true); });
-            renderMembers(); break;
+            renderMembers(); syncTabPeers(); break;
+          case 'rtc': onRtc(m); break;
           case 'media':
             var who = memberName(m.from);
+            if (m.kind === 'none') { onMedia(m); break; }
+            if (m.kind === 'tab') { if (!me || m.from !== me.id) addChat(who + ' is sharing a tab', true); onMedia(m); break; }
             if (!me || m.from !== me.id) addChat(who + ' picked ' + (m.kind === 'youtube' ? 'a YouTube video' : m.kind === 'hls' ? 'the movie "' + m.name + '"' : '"' + m.name + '"'), true);
             onMedia(m); break;
           case 'state':
             roomState = { playing: m.playing, t: m.t, rate: m.rate || 1, at: m.at };
-            if (!me || m.from !== me.id) applyState(roomState); break;
+            if (!me || m.from !== me.id) { applyState(roomState); tabApplyState(roomState); }
+            renderTabBar(); break;
           case 'chat': addChat(m, false, true); break;
           case 'react': floatEmoji(m.emoji, m.name); break;
           case 'countdown': runCountdown(m.startAt); break;
@@ -748,6 +955,7 @@
       try { if (yt && yt.stopVideo) yt.stopVideo(); } catch (e) {}
       try { destroyHls(); } catch (e) {}
       try { if (upload) { upload.cancelled = true; (upload.xhrs || []).forEach(function (x) { try { x.abort(); } catch (e) {} }); } upload = null; } catch (e) {}
+      try { stopTab(true); closeView(); } catch (e) {}
       hosting = null; viewing = null; localFile = null; localFileId = null; chunkQ = [];
       releaseWake();
     }

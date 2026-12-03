@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="bingewatch" content="1">
 <meta name="theme-color" content="#0b0a10">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -70,6 +71,7 @@
       <button class="tab active" data-mode="movie" role="tab"><svg class="ic"><use href="#i-film"/></svg><span>Room Stream</span></button>
       <button class="tab" data-mode="file" role="tab"><svg class="ic"><use href="#i-folder"/></svg><span>Local File</span></button>
       <button class="tab" data-mode="youtube" role="tab"><svg class="ic"><use href="#i-play"/></svg><span>YouTube</span></button>
+      <button class="tab" data-mode="tab" role="tab"><svg class="ic"><use href="#i-share"/></svg><span>Share Tab</span></button>
       <button class="tab" data-mode="other" role="tab"><svg class="ic"><use href="#i-cast"/></svg><span>Other App</span></button>
     </nav>
 
@@ -112,6 +114,29 @@
           <input id="ytUrl" placeholder="Paste a YouTube link" inputmode="url" aria-label="YouTube link">
           <button id="ytLoad" class="btn primary">Load Video</button>
         </div>
+      </div>
+    </div>
+
+    <div class="pane hidden" data-pane="tab">
+      <div class="playerbox"><video id="tabVideo" playsinline webkit-playsinline autoplay muted></video></div>
+      <div class="card controls">
+        <div id="tabViewer" class="hidden">
+          <div class="row wrap">
+            <button id="tabBack" class="btn" aria-label="Back 10 seconds">−10s</button>
+            <button id="tabPlay" class="btn primary">Play</button>
+            <button id="tabFwd" class="btn" aria-label="Forward 10 seconds">+10s</button>
+            <button id="tabUnmute" class="btn ghost">Tap to unmute</button>
+          </div>
+          <div class="row"><input id="tabSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek"><span id="tabTime" class="status">0:00</span></div>
+        </div>
+        <div class="row wrap">
+          <button id="tabShareBtn" class="btn primary"><svg class="ic"><use href="#i-share"/></svg>Share a Tab</button>
+          <button id="tabStopBtn" class="btn hidden"><svg class="ic"><use href="#i-stop"/></svg>Stop Sharing</button>
+        </div>
+        <p id="tabStatus" class="status"></p>
+        <p id="tabExtNote" class="warn hidden">Install the BingeWatch Tab Control extension so others can control playback. <a href="https://github.com/secretJod/BingeWatch#share-tab" target="_blank" rel="noopener">How to install</a></p>
+        <p id="tabNoSupport" class="warn hidden">Share Tab works from Chrome on a computer.</p>
+        <p class="hint">Play a video in another Chrome tab, tap <b>Share a Tab</b>, pick that tab and tick <b>Share tab audio</b>. If others see a black picture, that site blocks capture (DRM) — use <b>Other App</b> instead.</p>
       </div>
     </div>
 

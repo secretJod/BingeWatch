@@ -23,6 +23,8 @@ Your own computer is the server. No accounts, no cloud storage, and nothing is k
   with a chat overlay in landscape.
 - **📁 Other sources** — both have the same file (*Local file*), a *YouTube* link, a phone-to-phone relay
   (*Share my movie*), or a 3-2-1 synced countdown for any other app (*Other app*).
+- **🖥 Share Tab** — play a video on any website in desktop Chrome and stream that tab to everyone's phone
+  over WebRTC; anyone can play, pause and seek it (see [Share Tab](#share-tab)).
 - **🔒 Private by design** — no database and no accounts. Rooms live in memory; **End movie & wipe** deletes the
   uploaded movie, every transcoded segment and the chat history immediately. Per-member access tokens on every stream.
 
@@ -117,6 +119,26 @@ public/      Vanilla HTML/CSS/JS client — no build step; hls.js vendored in pu
 scripts/     share.sh (server + tunnel), e2e.mjs, monitor.sh, leakcheck.sh
 docs/        Protocol specification and screenshots
 ```
+
+## Share Tab
+
+Watch a video from any website together: the host plays it in a normal Chrome tab on a computer and the tab's
+picture and sound go live to every member over WebRTC (peer-to-peer; the server only relays signalling).
+
+1. **Install the extension (host only, once)** so others can control playback: open `chrome://extensions`, turn on
+   *Developer mode*, click *Load unpacked* and pick the `extension/` folder of this repository
+   (details in `extension/README.md`). Without it, streaming still works but only the host can play/pause.
+2. Open the video in a normal tab. In the BingeWatch room open **Share Tab → Share a Tab**, pick that tab and
+   **tick "Share tab audio"** — otherwise viewers get no sound.
+3. Members see the stream on the **Share Tab** pane (tap *unmute* once) and use Play/Pause, −10s/+10s and the
+   seek bar; commands reach the real video in the host's tab. Chat and reactions work as usual.
+
+Notes:
+- Sites that protect video with DRM show a **black picture** to viewers — that is the site blocking capture;
+  use **Other app** (synced countdown) for those.
+- Quality depends on the host computer's **upload** speed: each viewer gets their own stream (720p, up to 30 fps).
+- Sharing needs Chrome (or Edge) on a computer; phones and tablets can watch and control but not share.
+- Only a public STUN server is used (no TURN), so some strict networks may fail to connect.
 
 ## Limitations
 
