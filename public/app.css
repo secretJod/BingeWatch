@@ -240,3 +240,4 @@ select{width:auto;appearance:none;-webkit-appearance:none;padding-right:14px;cur
 .tapfx{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:12px 18px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-weight:700;font-size:18px;pointer-events:none;animation:tapfx .65s ease-out forwards;z-index:5}
 .tapfx.left{left:18%}.tapfx.right{left:82%}
 @keyframes tapfx{from{opacity:1;transform:translate(-50%,-50%) scale(.9)}to{opacity:0;transform:translate(-50%,-50%) scale(1.15)}}
+.soundhint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(0,0,0,.72);color:#fff;font-weight:700;padding:10px 16px;border-radius:999px;pointer-events:none;z-index:4;max-width:90%;text-align:center;font-size:14px}

@@ -558,10 +558,11 @@
         // A movie, not a document: keep motion smooth instead of keeping text sharp.
         if (vt && 'contentHint' in vt) vt.contentHint = 'motion';
         tabFill(true); $('tabFillBtn').classList.remove('hidden');
-        if (!stream.getAudioTracks().length) toast('No audio: share again and tick "Share tab audio".');
+        if (!stream.getAudioTracks().length) { toast('No sound is being shared. Stop, share again and switch on "Share tab audio".', 8000); tabStatus('⚠ No sound: stop and share again with "Share tab audio" on.'); }
         tv.srcObject = stream; tv.muted = true; tv.play().catch(function () {});
         $('tabShareBtn').classList.add('hidden'); $('tabStopBtn').classList.remove('hidden'); $('tabViewer').classList.add('hidden');
         tabStatus('Sharing your tab. The Mac stays silent. Keep this Mac awake with the lid open (tip: run caffeinate -d in Terminal).');
+        if (!stream.getAudioTracks().length) tabStatus('⚠ No sound is being shared: stop, share again and switch on "Share tab audio".');
         if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { tabLock = l; }, function () {});
         if (mode !== 'tab') setMode('tab');
         announceTab();
@@ -679,7 +680,7 @@
         closeView();
         var pc = new RTCPeerConnection({ iceServers: ICE }), v = tabView = { host: from, pc: pc, g: d.g };
         batchIce(pc, from, d.g);
-        pc.ontrack = function (e) { if (tabView === v) { tv.srcObject = e.streams[0] || new MediaStream([e.track]); tv.play().catch(function () {}); } };
+        pc.ontrack = function (e) { if (tabView === v) { tv.srcObject = e.streams[0] || new MediaStream([e.track]); tv.play().catch(function () {}); setTimeout(soundHint, 300); } };
         pc.onconnectionstatechange = function () {
           if (tabView !== v) return;
           if (pc.connectionState === 'connected') { tabStatus('Watching ' + memberName(from) + "'s tab."); sendQuality(); }
@@ -729,7 +730,14 @@
     $('tabBack').onclick = function () { tabControl('seek', tabNow() - 10); };
     $('tabFwd').onclick = function () { tabControl('seek', tabDur ? Math.min(tabDur, tabNow() + 10) : tabNow() + 10); };
     $('tabSeek').addEventListener('change', function () { tabControl('seek', Number(this.value)); });
-    $('tabUnmute').onclick = function () { tv.muted = !tv.muted; tv.play().catch(function () {}); this.textContent = tv.muted ? 'Tap to unmute' : 'Mute'; };
+    $('tabUnmute').onclick = function () { tv.muted = !tv.muted; tv.volume = 1; tv.play().catch(function () {}); this.textContent = tv.muted ? 'Tap to unmute' : 'Mute'; soundHint(); };
+    // Live video starts muted on phones; say so on the picture, and say when the Mac sends no sound at all.
+    function soundHint() {
+      var h = $('tabSoundHint'), s = tv.srcObject, viewer = roomMedia && roomMedia.kind === 'tab' && !tabStream && s;
+      var noAudio = viewer && !s.getAudioTracks().length;
+      h.textContent = noAudio ? '🔇 No sound from the Mac: the host must share again with "Share tab audio" on' : '🔇 Tap for sound';
+      h.classList.toggle('hidden', !viewer || (!noAudio && !tv.muted));
+    }
     // YouTube-style gestures on the picture (works in cinema mode too):
     // tap = play/pause (first tap only turns sound on), double-tap left/right third = back/forward 10 s.
     (function () {

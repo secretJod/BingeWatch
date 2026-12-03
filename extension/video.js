@@ -112,13 +112,16 @@
         video.play().catch(() => {
           // Chrome may refuse play() without a click in this frame. Many players resume when their
           // own picture or play button is clicked, so press whatever sits on top of the video.
-          const r = video.getBoundingClientRect();
-          const target = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) || video;
-          target.click();
-          setTimeout(() => {
-            if (video.paused) video.click();
-            if (video.paused && pending.get(action) === command) pending.delete(action);
-          }, 400);
+          // Chrome only lets a video start with sound after a real click in its page. Ask the
+          // extension for a real (trusted) click on the movie, then press play again.
+          chrome.runtime.sendMessage({ kind: 'activate', frameToken }).catch(() => {}).finally(() => {
+            setTimeout(() => {
+              if (!video.paused) return;
+              video.play().catch(() => {
+                if (pending.get(action) === command) pending.delete(action);
+              });
+            }, 150);
+          });
         });
       } else if (action === 'pause') {
         video.pause();

@@ -56,7 +56,32 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 });
 
-chrome.runtime.onMessage.addListener((message, sender) => {
+// A real click gives the movie's page permission to play with sound. The click goes to the
+// middle of the tab, where the movie is while sharing ("Show Only the Video" fills the tab).
+async function trustedClick(tabId) {
+  const target = { tabId };
+  try {
+    await chrome.debugger.attach(target, '1.3');
+  } catch {
+    return; // DevTools already attached, or the tab is gone
+  }
+  try {
+    const { result } = await chrome.debugger.sendCommand(target, 'Runtime.evaluate',
+      { expression: 'JSON.stringify([innerWidth, innerHeight])', returnByValue: true });
+    const [w, h] = JSON.parse(result.value);
+    const at = { x: Math.round(w / 2), y: Math.round(h / 2), button: 'left', clickCount: 1 };
+    await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...at });
+    await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...at });
+  } finally {
+    await chrome.debugger.detach(target).catch(() => {});
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (message?.kind === 'activate' && sender.tab?.id !== undefined) {
+    trustedClick(sender.tab.id).finally(() => reply(true));
+    return true; // answer after the click, so the page presses play only once it is allowed
+  }
   if (message?.kind !== 'video' || sender.tab?.id === undefined) return;
   void receiveVideo(message, sender);
 });
