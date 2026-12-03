@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "BingeWatch",
+    "slug": "bingewatch-mobile",
+    "orientation": "default",
+    "userInterfaceStyle": "dark",
+    "platforms": ["ios", "android"]
+  }
+}
