@@ -572,3 +572,36 @@ test('stopping a tab share clears media; non-hosts cannot stop it', { timeout: 5
   host.send({ type: 'tab-share', live: false });
   assert.deepEqual(await a.receive('media'), { type: 'media', kind: 'none' });
 });
+
+test('site media: validates the url, resets state and reaches late joiners', { timeout: 5000 }, async (t) => {
+  const { connect } = await startServer(t);
+  const room = 'SITE22';
+  const [host, a] = [connect(), connect()];
+  await Promise.all([host.ready, a.ready]);
+  host.send({ type: 'join', room, name: 'Host' });
+  const hostId = (await host.receive('welcome')).you.id;
+  a.send({ type: 'join', room, name: 'A' });
+  await a.receive('welcome');
+
+  for (const url of ['javascript:alert(1)', 'ftp://x.example/', 'not a url', 42, `https://x.example/${'a'.repeat(2000)}`]) {
+    host.send({ type: 'media', kind: 'site', url });
+    assert.equal((await host.receive('error')).message, 'Invalid media');
+  }
+  host.send({ type: 'control', action: 'play', t: 30, rate: 1 });
+  await a.receive('state');
+
+  const url = 'https://movies.example/watch/123?x=1';
+  host.send({ type: 'media', kind: 'site', url });
+  const media = await a.receive('media');
+  assert.deepEqual(media, { type: 'media', from: hostId, kind: 'site', url, name: 'movies.example' });
+  host.send({ type: 'media', kind: 'site', url, name: ' Movie night ' });
+  assert.equal((await a.receive('media')).name, 'Movie night');
+
+  const c = connect();
+  await c.ready;
+  c.send({ type: 'join', room, name: 'C' });
+  const welcome = await c.receive('welcome');
+  assert.equal(welcome.media.url, url);
+  assert.equal(welcome.state.playing, false);
+  assert.equal(welcome.state.t, 0);
+});

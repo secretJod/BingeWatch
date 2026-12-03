@@ -143,3 +143,13 @@ Server -> client:
   `{source:"bw-ext", kind:"event", action, t, playing, duration}` (-> `control`, echoes of just-applied commands
   suppressed for 1.5 s) and `{source:"bw-ext", kind:"position", t, playing, duration}` every 1 s (-> `position`).
   BingeWatch pages carry `<meta name="bingewatch" content="1">` so the extension can find them.
+
+## v5: Watch Together on a Site (Sync mode)
+- Client -> server `media` {kind:"site", url, name?}: `url` must parse as http(s) and be ≤ 2000 chars, `name` ≤ 200
+  (default: the url's hostname). Server ends any relay share and HLS movie, resets `state` to 0:00 paused, sets
+  `room.media = {type:"media", from, kind:"site", url, name}` and broadcasts it (also in `welcome.media`).
+- No media flows through the server or WebRTC. Every member's page talks to its own extension exactly like the
+  Share Tab host: `state` from someone else -> `bw-page` command (play/pause, seek when > 1.5 s off; also checked every
+  2 s against the extension's last `position`); extension `event` -> `control`; extension `position` -> `position`.
+- Clients without the extension show the url with an Open button and an install note.
+

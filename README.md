@@ -95,6 +95,7 @@ See [`docs/PROTOCOL.md`](docs/PROTOCOL.md) for the full wire protocol.
 npm test                    # server integration tests (WebSocket, relay, HLS, cleanup)
 npm run e2e                 # 3 simulated viewers: upload → HLS, seek, late join, 1 Mbps link, leak check
 npm run e2e:upload -- movie.mp4   # watch-while-uploading: starts early, waits past the upload, wipes
+PW_DIR=<dir with playwright> node scripts/e2e-tab.mjs   # real Chromium: tab audio, extension Play, Sync mode
 BW_METRICS=1 npm start      # JSON metrics every 5 s (no user content) …
 ./scripts/monitor.sh        # … shown live: latency p50/p95, cache-hit ratio, stalls, disk, memory
 ./scripts/leakcheck.sh      # after "End movie": no runtime files, no ffmpeg workers, memory back to baseline
@@ -144,6 +145,17 @@ Notes:
 - Quality depends on the host computer's **upload** speed: each viewer gets their own stream (720p, up to 30 fps).
 - Sharing needs Chrome (or Edge) on a computer; phones and tablets can watch and control but not share.
 - Only a public STUN server is used (no TURN), so some strict networks may fail to connect.
+- To start a movie that needs a click, the extension briefly attaches Chrome's debugger to that tab and clicks its
+  centre (Chrome shows a "started debugging" bar for a moment). This fails if DevTools is open on that tab.
+
+### Watch Together on a Site (Sync mode, no screen sharing)
+
+Like Teleparty: everyone plays the movie page on their own screen and only play/pause/seek travel.
+Paste the movie page link under **Share Tab → Watch Together on This Site**. Each member taps **Open the Movie Page**,
+starts the movie once (or clicks the extension's toolbar button on that tab) and from then on play, pause and seek
+on any member's site reach everyone; a member more than 1.5 s off is seeked back. Every member needs Chrome on a
+computer with the extension (the Expo phone app does the same on phones); members without it are told to install it.
+Each member needs their own access to the site (their own login/subscription).
 
 ## Limitations
 
