@@ -101,7 +101,7 @@ select{width:auto;appearance:none;-webkit-appearance:none;padding-right:14px;cur
 @keyframes pop{from{opacity:0;transform:scale(.95)}}
 
 /* source picker (segmented) */
-.tabs{display:flex;gap:4px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow-x:auto;scrollbar-width:none}
+.tabs{display:flex;flex-shrink:0;gap:4px;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow-x:auto;scrollbar-width:none}
 .tabs::-webkit-scrollbar{display:none}
 .tab{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:8px;background:transparent;border:0;border-radius:var(--r-sm);min-height:var(--tap);padding:0 12px;cursor:pointer;color:var(--muted);font-weight:600;font-size:var(--fs-sm);white-space:nowrap;transition:background var(--t),color var(--t)}
 .tab:hover{color:var(--text)}
