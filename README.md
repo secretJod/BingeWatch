@@ -125,6 +125,11 @@ docs/        Protocol specification and screenshots
 Watch a video from any website together: the host plays it in a normal Chrome tab on a computer and the tab's
 picture and sound go live to every member over WebRTC (peer-to-peer; the server only relays signalling).
 
+- **Only the movie is shared**: with the extension, the movie fills its tab while sharing (toggle *Show Only the Video*),
+  so phones see just the picture, also in cinema mode. Set the website's own quality to the highest once on the Mac.
+- **Viewers control it**: tap = play/pause, double-tap left/right = ∓10 s, plus buttons and a seek bar.
+- **Quality per viewer**: Auto (up to 4 Mbps), High (1080p, 8 Mbps), Medium (720p), Data saver (480p).
+
 1. **Install the extension (host only, once)** so others can control playback: open `chrome://extensions`, turn on
    *Developer mode*, click *Load unpacked* and pick the `extension/` folder of this repository
    (details in `extension/README.md`). Without it, streaming still works but only the host can play/pause.

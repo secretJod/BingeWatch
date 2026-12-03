@@ -22,11 +22,11 @@
     if (event.source !== window || event.origin !== location.origin) return;
     const message = event.data;
     if (message?.source !== 'bw-page' || message.kind !== 'command') return;
-    const { action, t } = message;
-    if (!['play', 'pause', 'seek'].includes(action)) return;
+    const { action, t, on } = message;
+    if (!['play', 'pause', 'seek', 'fill'].includes(action)) return;
     if (action === 'seek' && (!Number.isFinite(t) || t < 0)) return;
     if (!port) connect();
-    port.postMessage({ action, t });
+    port.postMessage({ action, t, on: on === true });
   });
 
   connect();
