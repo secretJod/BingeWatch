@@ -696,6 +696,29 @@
     $('tabFwd').onclick = function () { tabControl('seek', tabDur ? Math.min(tabDur, tabNow() + 10) : tabNow() + 10); };
     $('tabSeek').addEventListener('change', function () { tabControl('seek', Number(this.value)); });
     $('tabUnmute').onclick = function () { tv.muted = !tv.muted; tv.play().catch(function () {}); this.textContent = tv.muted ? 'Tap to unmute' : 'Mute'; };
+    // YouTube-style gestures on the picture (works in cinema mode too):
+    // tap = play/pause (first tap only turns sound on), double-tap left/right third = back/forward 10 s.
+    (function () {
+      var box = tv.parentNode, lastTap = 0, single = null, streak = 0;
+      function flash(text, side) {
+        var f = document.createElement('div'); f.className = 'tapfx ' + (side || ''); f.textContent = text;
+        box.appendChild(f); setTimeout(function () { f.remove(); }, 650);
+      }
+      box.addEventListener('click', function (e) {
+        if (!roomMedia || roomMedia.kind !== 'tab' || tabStream) return; // only viewers of a shared tab
+        if (tv.muted) { $('tabUnmute').click(); flash('🔊 Sound on'); return; }
+        var r = box.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, now = Date.now();
+        var side = x < 1 / 3 ? 'left' : x > 2 / 3 ? 'right' : '';
+        if (side && now - lastTap < 300) {
+          clearTimeout(single); single = null; streak++;
+          $(side === 'left' ? 'tabBack' : 'tabFwd').click();
+          flash((side === 'left' ? '⏪ ' : '⏩ ') + 10 * streak + ' s', side);
+          lastTap = now; return;
+        }
+        streak = 0; lastTap = now;
+        single = setTimeout(function () { single = null; var was = tabPlaying(); $('tabPlay').click(); flash(was ? '⏸' : '▶'); }, 300);
+      });
+    })();
     var seekDragging = false;
     $('tabSeek').addEventListener('input', function () { seekDragging = true; $('tabTime').textContent = fmt(this.value) + (tabDur ? ' / ' + fmt(tabDur) : ''); });
     $('tabSeek').addEventListener('change', function () { seekDragging = false; });

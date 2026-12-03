@@ -236,3 +236,7 @@ select{width:auto;appearance:none;-webkit-appearance:none;padding-right:14px;cur
 #room.cine #floaters,#room.cine .overlay,#room.cine .toast{position:absolute}
 #tabSeek{flex:1;min-width:0}
 #tabVideo{background:#000}
+.playerbox{position:relative}
+.tapfx{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);padding:12px 18px;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-weight:700;font-size:18px;pointer-events:none;animation:tapfx .65s ease-out forwards;z-index:5}
+.tapfx.left{left:18%}.tapfx.right{left:82%}
+@keyframes tapfx{from{opacity:1;transform:translate(-50%,-50%) scale(.9)}to{opacity:0;transform:translate(-50%,-50%) scale(1.15)}}
