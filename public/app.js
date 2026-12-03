@@ -648,7 +648,7 @@
       window.postMessage({ source: 'bw-page', kind: 'command', action: action, t: t }, location.origin);
     }
     function tabApplyState(st) {   // someone else changed playback: drive the real <video> in the shared tab
-      if (!tabStream || !extOk) return;
+      if (!(tabStream || siteOn()) || !extOk || !st) return;
       var exp = expected(st);
       if (Math.abs(tabPos.t + (tabPos.playing ? (Date.now() - tabPos.rx) / 1000 : 0) - exp) > 1.5) extPost('seek', exp);
       if (st.playing !== tabPos.playing) extPost(st.playing ? 'play' : 'pause');
@@ -656,8 +656,8 @@
     window.addEventListener('message', function (e) {
       var d = e.data;
       if (e.source !== window || !d || d.source !== 'bw-ext') return;
-      if (d.kind === 'hello') { extOk = true; $('tabExtNote').classList.add('hidden'); return; }
-      if (!tabStream || !isFinite(d.t) || d.t < 0) return;
+      if (d.kind === 'hello') { extOk = true; $('tabExtNote').classList.add('hidden'); renderSite(); return; }
+      if (!(tabStream || siteOn()) || !isFinite(d.t) || d.t < 0) return;
       tabPos = { t: d.t, playing: !!d.playing, rx: Date.now() };
       if (isFinite(d.duration) && d.duration > 0) tabDur = d.duration;
       if (d.kind === 'position') {
@@ -670,6 +670,39 @@
         roomState = { playing: d.action === 'play' ? true : d.action === 'pause' ? false : !!d.playing, t: d.t, rate: 1, at: serverNow() };
       }
     });
+
+    // ---------- Watch Together on a Site (no screen sharing) ----------
+    // Every member plays the movie page in their own Chrome tab; the extension drives it from room state,
+    // and its play/pause/seek events become room controls (same code path as the Share Tab host).
+    function siteOn() { return !!(roomMedia && roomMedia.kind === 'site'); }
+    function renderSite() {
+      var on = siteOn();
+      $('siteActive').classList.toggle('hidden', !on);
+      if (!on) return;
+      $('siteName').textContent = roomMedia.name || roomMedia.url;
+      $('siteExtNote').classList.toggle('hidden', extOk);
+      var fresh = Date.now() - tabPos.rx < 4000;
+      $('siteSyncState').textContent = !extOk ? '' : fresh ? '✓ Your movie tab is in sync.' : 'Start the movie in its tab once so the extension finds it.';
+    }
+    function onSiteMedia(m) {
+      if (mode !== 'tab') setMode('tab');
+      $('siteUrl').value = m.url;
+      tabPos = { t: 0, playing: false, rx: 0 }; tabDur = 0;
+      renderSite();
+      if (extOk) tabApplyState(roomState);
+    }
+    $('siteSyncBtn').onclick = function () {
+      var u = $('siteUrl').value.trim();
+      if (!/^https?:\/\//i.test(u) || u.length > 2000) return toast('Paste the full link of the movie page (https://…).');
+      if (tabStream) stopTab();
+      send({ type: 'media', kind: 'site', url: u });
+    };
+    $('siteOpenBtn').onclick = function () { if (siteOn()) window.open(roomMedia.url, '_blank', 'noopener'); };
+    // Drift check, like the HLS player: seek when the movie tab is more than 1.5 s off the room.
+    setInterval(function () {
+      if (siteOn() && extOk && Date.now() - tabPos.rx < 4000 && roomState) tabApplyState(roomState);
+      renderSite();
+    }, 2000);
 
     // Viewer
     function closeView() { if (tabView) { try { tabView.pc.close(); } catch (e) {} tabView = null; } tv.srcObject = null; }
@@ -936,8 +969,10 @@
       roomMedia = m && m.kind && m.kind !== 'none' ? m : null;
       if (wasTab && (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== m.id)) endTabView('The tab share has ended.');
       if (tabStream && (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== me.id)) stopTab(true);
+      renderSite();
       if (!roomMedia) return;
       if (m.kind === 'tab') { if (hlsId) { destroyHls(); mvStatus(''); } return onTabMedia(m); }
+      if (m.kind === 'site') { if (hlsId) { destroyHls(); mvStatus(''); } return onSiteMedia(m); }
       if (m.kind !== 'hls' && hlsId) { destroyHls(); mvStatus(''); }
       if (m.kind === 'youtube') { $('ytUrl').value = 'https://youtu.be/' + m.id; if (mode !== 'youtube') setMode('youtube'); else ytLoad(m.id); }
       else if (m.kind === 'file') { if (mode !== 'file') setMode('file'); checkFileMatch(); }
@@ -993,6 +1028,8 @@
             var who = memberName(m.from);
             if (m.kind === 'none') { onMedia(m); break; }
             if (m.kind === 'tab') { if (!me || m.from !== me.id) addChat(who + ' is sharing a tab', true); onMedia(m); break; }
+            // The server resets the room to 0:00 paused for a new site (welcome carries the real state).
+            if (m.kind === 'site') { roomState = { playing: false, t: 0, rate: 1, at: serverNow() }; if (!me || m.from !== me.id) addChat(who + ' started watching ' + (m.name || 'a site') + ' together', true); onMedia(m); break; }
             if (!me || m.from !== me.id) addChat(who + ' picked ' + (m.kind === 'youtube' ? 'a YouTube video' : m.kind === 'hls' ? 'the movie "' + m.name + '"' : '"' + m.name + '"'), true);
             onMedia(m); break;
           case 'state':

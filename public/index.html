@@ -140,6 +140,17 @@
           <button id="tabStopBtn" class="btn hidden"><svg class="ic"><use href="#i-stop"/></svg>Stop Sharing</button>
           <button id="tabFillBtn" class="btn hidden" aria-pressed="true">Showing Only the Video</button>
         </div>
+        <div id="siteBox" class="sitebox">
+          <div class="row wrap">
+            <input id="siteUrl" type="url" maxlength="2000" placeholder="Movie page link (https://…)" aria-label="Movie page link">
+            <button id="siteSyncBtn" class="btn">Watch Together on This Site</button>
+          </div>
+          <div id="siteActive" class="hidden">
+            <p class="status">Everyone plays <b id="siteName"></b> on their own screen; play, pause and seek stay in sync. <span id="siteSyncState"></span></p>
+            <div class="row wrap"><button id="siteOpenBtn" class="btn primary">Open the Movie Page</button></div>
+            <p id="siteExtNote" class="warn hidden">Open the movie page and install the BingeWatch Tab Control extension (Chrome on a computer) so your playback stays in sync. <a href="https://github.com/secretJod/BingeWatch#share-tab" target="_blank" rel="noopener">How to install</a></p>
+          </div>
+        </div>
         <p id="tabStatus" class="status"></p>
         <p id="tabExtNote" class="warn hidden">Install the BingeWatch Tab Control extension so others can control playback. <a href="https://github.com/secretJod/BingeWatch#share-tab" target="_blank" rel="noopener">How to install</a></p>
         <p id="tabNoSupport" class="warn hidden">Share Tab works from Chrome on a computer.</p>

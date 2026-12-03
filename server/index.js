@@ -494,6 +494,22 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
           break;
         case 'media': {
           const { kind, id, name } = message;
+          if (kind === 'site') {
+            // Watch together on a site: everyone plays the page themselves; only control/state/position travel.
+            const { url } = message;
+            let parsed;
+            try { parsed = typeof url === 'string' && url.length <= 2000 ? new URL(url) : null; } catch { parsed = null; }
+            if (!parsed || !['http:', 'https:'].includes(parsed.protocol) ||
+                (name !== undefined && (typeof name !== 'string' || name.length > 200))) {
+              return fail('Invalid media');
+            }
+            endShare(room);
+            hls.deactivate(room);
+            room.state = { from: null, playing: false, t: 0, rate: 1, at: now };
+            room.media = { type: 'media', from, kind: 'site', url, name: name?.trim() || parsed.hostname };
+            broadcast(room, room.media);
+            break;
+          }
           // Browsers report Infinity/NaN for some files (MKV, WebM, live recordings): treat as unknown.
           const duration = Number.isFinite(message.duration) && message.duration > 0 ? message.duration : 0;
           if (!['file', 'youtube'].includes(kind) || typeof id !== 'string' || !id || id.length > 300 ||
