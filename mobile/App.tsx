@@ -1,19 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BackHandler, Pressable, ScrollView, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useKeepAwake } from 'expo-keep-awake';
 import { WebView } from 'react-native-webview';
 import SitePlayer from './SitePlayer';
-import { roomScripts } from './roomPage';
-
-function webUrl(value: string) {
-  try {
-    const url = new URL(value.trim());
-    if (['http:', 'https:'].includes(url.protocol) && url.host && !url.username && !url.password) return url;
-  } catch {
-    return undefined;
-  }
-}
+import { roomScripts, webUrl } from './roomPage';
 
 type Session = { url: URL; room: string; name: string };
 type Screen = 'join' | 'room' | 'site-form' | 'site';
@@ -24,16 +15,23 @@ function Action({ title, onPress }: { title: string; onPress: () => void }) {
   </Pressable>;
 }
 
-function Room({ session, movie }: { session: Session; movie?: string }) {
+function Room({ session, onSite }: { session: Session; onSite: (url: string) => void }) {
   useKeepAwake();
-  if (movie) return <SitePlayer url={movie} room={session.room} origin={session.url.origin} name={session.name} />;
 
   const scripts = roomScripts(session.url, session.name);
   return <WebView
     source={{ uri: session.url.href }}
     injectedJavaScriptBeforeContentLoaded={scripts.before}
     injectedJavaScript={scripts.after}
-    onMessage={() => {}}
+    onMessage={({ nativeEvent }) => {
+      if (webUrl(nativeEvent.url)?.origin !== session.url.origin) return;
+      try {
+        const message = JSON.parse(nativeEvent.data);
+        if (message?.type === 'site-media' && typeof message.url === 'string') onSite(message.url);
+      } catch {
+        // Ignore messages outside the room bridge protocol.
+      }
+    }}
     allowsInlineMediaPlayback
     allowsFullscreenVideo
     mediaPlaybackRequiresUserAction={false}
@@ -46,6 +44,8 @@ export default function App() {
   const [name, setName] = useState('');
   const [movieLink, setMovieLink] = useState('');
   const [movie, setMovie] = useState('');
+  const [automatic, setAutomatic] = useState(false);
+  const dismissedSite = useRef('');
   const [session, setSession] = useState<Session>();
   const [screen, setScreen] = useState<Screen>('join');
   const [error, setError] = useState('');
@@ -62,6 +62,7 @@ export default function App() {
       setError('Enter your display name.');
       return;
     }
+    dismissedSite.current = '';
     setSession({ url, room: code.toUpperCase(), name: displayName });
     setError('');
     setScreen(next);
@@ -74,20 +75,36 @@ export default function App() {
       return;
     }
     setMovie(url.href);
+    setAutomatic(false);
     setError('');
     setScreen('site');
   }
 
+  function followSite(value: string) {
+    const url = webUrl(value)?.href;
+    if (url === dismissedSite.current) return;
+    dismissedSite.current = '';
+    if (!url) return;
+    setMovie(url);
+    setAutomatic(true);
+    setScreen('site');
+  }
+
+  function backToRoom(url: string) {
+    dismissedSite.current = url;
+    setScreen('room');
+  }
+
   function back() {
     setError('');
-    setScreen(screen === 'site' ? 'site-form' : 'join');
+    setScreen('join');
   }
 
   useEffect(() => {
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (screen === 'join') return false;
+      if (screen === 'join' || screen === 'site') return false;
       setError('');
-      setScreen(screen === 'site' ? 'site-form' : 'join');
+      setScreen('join');
       return true;
     });
     return () => listener.remove();
@@ -96,12 +113,14 @@ export default function App() {
   return <SafeAreaProvider>
     <SafeAreaView style={styles.screen}>
       <StatusBar barStyle="light-content" />
-      {screen !== 'join' && <View style={styles.header}>
+      {(screen === 'room' || screen === 'site-form') && <View style={styles.header}>
         <Action title={screen === 'site-form' ? 'Back' : 'Leave'} onPress={back} />
         <Text style={styles.label}>{screen === 'room' ? 'Room ' + session?.room : 'Watch on site'}</Text>
       </View>}
-      {(screen === 'room' || screen === 'site') && session ? (
-        <Room session={session} movie={screen === 'site' ? movie : undefined} />
+      {screen === 'site' && session ? (
+        <SitePlayer url={movie} room={session.room} origin={session.url.origin} name={session.name} automatic={automatic} onBack={backToRoom} />
+      ) : screen === 'room' && session ? (
+        <Room session={session} onSite={followSite} />
       ) : (
         <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
           {screen === 'join' ? <>
