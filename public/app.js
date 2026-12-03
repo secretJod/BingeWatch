@@ -543,11 +543,14 @@
     }
     function chain(entry, fn) { entry.q = (entry.q || Promise.resolve()).then(fn).catch(function () {}); }
 
+    var tabLock = null;
     // Host
     function startTab() {
       if (!canCapture) return;
       if (!ws || ws.readyState !== 1) return toast('Wait for the room to reconnect.');
-      navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, height: { ideal: 720 } }, audio: true }).then(function (stream) {
+      navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, height: { ideal: 720 } },
+        // Silent on the Mac: the movie plays on the phones, so the host can watch from their phone too.
+        audio: { suppressLocalAudioPlayback: true }, systemAudio: 'exclude' }).then(function (stream) {
         if (tabStream) stopTab(true);
         tabStream = stream;
         var vt = stream.getVideoTracks()[0];
@@ -555,7 +558,8 @@
         if (!stream.getAudioTracks().length) toast('No audio: share again and tick "Share tab audio".');
         tv.srcObject = stream; tv.muted = true; tv.play().catch(function () {});
         $('tabShareBtn').classList.add('hidden'); $('tabStopBtn').classList.remove('hidden'); $('tabViewer').classList.add('hidden');
-        tabStatus('Sharing your tab. Keep it open; you control playback there.');
+        tabStatus('Sharing your tab. The Mac stays silent. Keep this Mac awake with the lid open (tip: run caffeinate -d in Terminal).');
+        if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { tabLock = l; }, function () {});
         if (mode !== 'tab') setMode('tab');
         announceTab();
         clearTimeout(extTimer);
@@ -601,6 +605,7 @@
       if (!quiet) send({ type: 'tab-share', live: false });
       tv.srcObject = null; clearTimeout(extTimer); $('tabExtNote').classList.add('hidden');
       $('tabStopBtn').classList.add('hidden'); if (canCapture) $('tabShareBtn').classList.remove('hidden');
+      if (tabLock) { tabLock.release().catch(function () {}); tabLock = null; }
       tabStatus('Tab sharing stopped.');
     }
     $('tabShareBtn').onclick = startTab;
