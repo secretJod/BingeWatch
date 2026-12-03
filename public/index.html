@@ -126,12 +126,19 @@
             <button id="tabPlay" class="btn primary">Play</button>
             <button id="tabFwd" class="btn" aria-label="Forward 10 seconds">+10s</button>
             <button id="tabUnmute" class="btn ghost">Tap to unmute</button>
+            <select id="tabQuality" aria-label="Picture quality">
+              <option value="auto">Quality: Auto</option>
+              <option value="high">High (1080p)</option>
+              <option value="medium">Medium (720p)</option>
+              <option value="saver">Data saver (480p)</option>
+            </select>
           </div>
           <div class="row"><input id="tabSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek"><span id="tabTime" class="status">0:00</span></div>
         </div>
         <div class="row wrap">
           <button id="tabShareBtn" class="btn primary"><svg class="ic"><use href="#i-share"/></svg>Share a Tab</button>
           <button id="tabStopBtn" class="btn hidden"><svg class="ic"><use href="#i-stop"/></svg>Stop Sharing</button>
+          <button id="tabFillBtn" class="btn hidden" aria-pressed="true">Showing Only the Video</button>
         </div>
         <p id="tabStatus" class="status"></p>
         <p id="tabExtNote" class="warn hidden">Install the BingeWatch Tab Control extension so others can control playback. <a href="https://github.com/secretJod/BingeWatch#share-tab" target="_blank" rel="noopener">How to install</a></p>

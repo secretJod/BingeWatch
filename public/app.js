@@ -548,13 +548,16 @@
     function startTab() {
       if (!canCapture) return;
       if (!ws || ws.readyState !== 1) return toast('Wait for the room to reconnect.');
-      navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, height: { ideal: 720 } },
+      navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30, height: { ideal: 1080 } },
         // Silent on the Mac: the movie plays on the phones, so the host can watch from their phone too.
         audio: { suppressLocalAudioPlayback: true }, systemAudio: 'exclude' }).then(function (stream) {
         if (tabStream) stopTab(true);
         tabStream = stream;
         var vt = stream.getVideoTracks()[0];
         if (vt) vt.addEventListener('ended', function () { if (tabStream === stream) stopTab(); });
+        // A movie, not a document: keep motion smooth instead of keeping text sharp.
+        if (vt && 'contentHint' in vt) vt.contentHint = 'motion';
+        tabFill(true); $('tabFillBtn').classList.remove('hidden');
         if (!stream.getAudioTracks().length) toast('No audio: share again and tick "Share tab audio".');
         tv.srcObject = stream; tv.muted = true; tv.play().catch(function () {});
         $('tabShareBtn').classList.add('hidden'); $('tabStopBtn').classList.remove('hidden'); $('tabViewer').classList.add('hidden');
@@ -578,6 +581,7 @@
       closeHostPc(id);
       var pc = new RTCPeerConnection({ iceServers: ICE }), e = tabPcs[id] = { pc: pc, g: ++rtcSeq };
       tabStream.getTracks().forEach(function (tr) { pc.addTrack(tr, tabStream); });
+      applyQuality(id, pc);
       batchIce(pc, id, e.g);
       pc.onconnectionstatechange = function () { if (pc.connectionState === 'failed' && tabPcs[id] === e) offerTo(id); };
       chain(e, function () {
@@ -587,6 +591,7 @@
     }
     function hostRtc(from, d) {
       if (d.want) return offerTo(from);
+      if (d.q) { tabQ[from] = d.q; var eq = tabPcs[from]; if (eq) applyQuality(from, eq.pc); return; }
       var e = tabPcs[from]; if (!e || d.g !== e.g) return;
       if (d.sdp && d.sdp.type === 'answer') chain(e, function () { return e.pc.setRemoteDescription(d.sdp); });
       if (d.ice) chain(e, function () { return Promise.all(d.ice.map(function (c) { return e.pc.addIceCandidate(c).catch(function () {}); })); });
@@ -606,10 +611,35 @@
       tv.srcObject = null; clearTimeout(extTimer); $('tabExtNote').classList.add('hidden');
       $('tabStopBtn').classList.add('hidden'); if (canCapture) $('tabShareBtn').classList.remove('hidden');
       if (tabLock) { tabLock.release().catch(function () {}); tabLock = null; }
+      tabFill(false); $('tabFillBtn').classList.add('hidden');
       tabStatus('Tab sharing stopped.');
     }
     $('tabShareBtn').onclick = startTab;
     $('tabStopBtn').onclick = function () { stopTab(); };
+
+    // Host: "Show only the video" makes the movie fill its tab, so viewers see just the movie.
+    var tabFilled = false;
+    function tabFill(on) {
+      tabFilled = on;
+      window.postMessage({ source: 'bw-page', kind: 'command', action: 'fill', on: on }, location.origin);
+      var b = $('tabFillBtn'); b.setAttribute('aria-pressed', String(on));
+      b.textContent = on ? 'Showing Only the Video' : 'Show Only the Video';
+    }
+    $('tabFillBtn').onclick = function () { tabFill(!tabFilled); };
+    // Host: each viewer picks a quality; it sets that viewer's bitrate and resolution only.
+    var tabQ = {}, QUALITY = { auto: [4e6, 0], high: [8e6, 0], medium: [2.5e6, 720], saver: [8e5, 480] };
+    function applyQuality(id, pc) {
+      var q = QUALITY[tabQ[id]] || QUALITY.auto;
+      pc.getSenders().forEach(function (sn) {
+        if (!sn.track || sn.track.kind !== 'video') return;
+        var h = (sn.track.getSettings && sn.track.getSettings().height) || 1080;
+        var p = sn.getParameters(); if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+        p.encodings[0].maxBitrate = q[0];
+        p.encodings[0].scaleResolutionDownBy = q[1] && h > q[1] ? h / q[1] : 1;
+        p.degradationPreference = 'balanced';
+        sn.setParameters(p).catch(function () {});
+      });
+    }
 
     // Host page <-> extension bridge
     function extPost(action, t) {
@@ -652,7 +682,7 @@
         pc.ontrack = function (e) { if (tabView === v) { tv.srcObject = e.streams[0] || new MediaStream([e.track]); tv.play().catch(function () {}); } };
         pc.onconnectionstatechange = function () {
           if (tabView !== v) return;
-          if (pc.connectionState === 'connected') tabStatus('Watching ' + memberName(from) + "'s tab.");
+          if (pc.connectionState === 'connected') { tabStatus('Watching ' + memberName(from) + "'s tab."); sendQuality(); }
           if (pc.connectionState === 'failed') { tabStatus('Connection lost. Reconnecting…'); sendRtc(from, { want: 1 }); }
         };
         chain(v, function () {
@@ -664,6 +694,10 @@
       }
       if (d.ice && tabView && tabView.g === d.g) { var v2 = tabView; chain(v2, function () { return Promise.all(d.ice.map(function (c) { return v2.pc.addIceCandidate(c).catch(function () {}); })); }); }
     }
+    var savedQ = 'auto'; try { savedQ = localStorage.getItem('bw-tab-quality') || 'auto'; } catch (e) {}
+    $('tabQuality').value = savedQ;
+    function sendQuality() { if (tabView) sendRtc(tabView.host, { q: $('tabQuality').value }); }
+    $('tabQuality').onchange = function () { try { localStorage.setItem('bw-tab-quality', this.value); } catch (e) {} sendQuality(); };
     function onTabMedia(m) {
       if (m.id === (me && me.id)) return;
       if (tabStream) stopTab(true);

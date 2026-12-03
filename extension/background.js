@@ -13,11 +13,11 @@ function controlledTab() {
 function selectedFrame(tabId) {
   let best;
   for (const frame of videos.get(tabId)?.values() ?? []) {
+    // The movie is the biggest video. A small playing video (an ad, a preview) must not steal
+    // control while the movie is paused, or "play" would go to the wrong video.
     const fresh = Date.now() - frame.updatedAt < 5000;
-    const rank = fresh ? (frame.playing ? 2 : 1) : 0;
-    if (!best || rank > best.rank || (rank === best.rank && frame.area > best.frame.area)) {
-      best = { frame, rank };
-    }
+    const score = fresh ? frame.area * (frame.playing ? 1.25 : 1) : -1;
+    if (!best || score > best.score) best = { frame, score };
   }
   return best?.frame;
 }
@@ -38,8 +38,14 @@ chrome.runtime.onConnect.addListener((port) => {
 
   bridges.add(port);
   port.onDisconnect.addListener(() => bridges.delete(port));
-  port.onMessage.addListener(async ({ action, t }) => {
+  port.onMessage.addListener(async ({ action, t, on }) => {
     await ready;
+    if (action === 'fill') {
+      // Every frame takes part: the page enlarges the player's iframe, the iframe enlarges the video.
+      const tabId = controlledTab();
+      if (tabId !== undefined) await chrome.tabs.sendMessage(tabId, { kind: 'fill', on: on === true }).catch(() => {});
+      return;
+    }
     if (!['play', 'pause', 'seek'].includes(action)) return;
     if (action === 'seek' && (!Number.isFinite(t) || t < 0)) return;
     const tabId = controlledTab();

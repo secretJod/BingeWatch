@@ -25,9 +25,10 @@
       const area = visibleArea(video);
       if (!area) continue;
       const playing = !video.paused && !video.ended;
-      if (!best || (playing && !best.playing) || (playing === best.playing && area > best.area)) {
-        best = { video, area, playing };
-      }
+      // Biggest video wins (a small playing ad must not replace the paused movie); keep the
+      // current movie unless another one is clearly bigger.
+      const score = area * (playing ? 1.25 : 1) * (video === mainVideo ? 1.3 : 1);
+      if (!best || score > best.score) best = { video, area, playing, score };
     }
 
     const eventIsRelevant = eventVideo && (eventVideo === mainVideo || eventVideo === best?.video);
@@ -68,7 +69,34 @@
     }, true);
   }
 
-  chrome.runtime.onMessage.addListener(({ kind, frameToken: target, action, t }) => {
+
+  // "Show only the video": make the movie fill the tab so the shared picture is just the movie.
+  let filled = [];
+  function setFill(on) {
+    for (const [el, css] of filled) el.style.cssText = css;
+    filled = [];
+    if (!on) return;
+    const keep = (el, css) => { filled.push([el, el.style.cssText]); el.style.cssText += css; };
+    const cover = ';position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;' +
+      'max-width:none!important;max-height:none!important;margin:0!important;z-index:2147483647!important;' +
+      'background:#000!important;border:0!important;transform:none!important;';
+    keep(document.documentElement, ';overflow:hidden!important;');
+    if (document.body) keep(document.body, ';overflow:hidden!important;');
+    if (mainVideo?.isConnected) {
+      keep(mainVideo, cover + 'object-fit:contain!important;');
+      return;
+    }
+    // No video in this frame: enlarge the biggest visible iframe (the player usually lives in one).
+    let frame, size = 0;
+    for (const f of document.querySelectorAll('iframe')) {
+      const r = f.getBoundingClientRect(), a = r.width * r.height;
+      if (a > size) { frame = f; size = a; }
+    }
+    if (frame && size > innerWidth * innerHeight * 0.1) keep(frame, cover);
+  }
+
+  chrome.runtime.onMessage.addListener(({ kind, frameToken: target, action, t, on }) => {
+    if (kind === 'fill') return setFill(on);
     const video = mainVideo;
     if (kind !== 'command' || target !== frameToken || !video?.isConnected) return;
     if (action === 'play' && !video.paused && !video.ended) return;
@@ -82,7 +110,15 @@
     try {
       if (action === 'play') {
         video.play().catch(() => {
-          if (pending.get(action) === command) pending.delete(action);
+          // Chrome may refuse play() without a click in this frame. Many players resume when their
+          // own picture or play button is clicked, so press whatever sits on top of the video.
+          const r = video.getBoundingClientRect();
+          const target = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) || video;
+          target.click();
+          setTimeout(() => {
+            if (video.paused) video.click();
+            if (video.paused && pending.get(action) === command) pending.delete(action);
+          }, 400);
         });
       } else if (action === 'pause') {
         video.pause();
