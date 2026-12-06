@@ -18,12 +18,11 @@ const diskCap = 2 * 1024 ** 3; // transcoded segments (sliding window)
 const sourceCap = 8 * 1024 ** 3; // uploaded movie: ~2 h at high quality
 const freeSpareBytes = 3 * 1024 ** 3; // never fill the Mac's disk
 const workerFileCap = 8 * 1024 ** 2;
+// Three rungs instead of five: ~40% less encoding heat and disk, still adaptive for slow links.
 const qualities = [
   { height: 240, bitrate: 350, audioBitrate: 64 },
-  { height: 360, bitrate: 650, audioBitrate: 96 },
-  { height: 540, bitrate: 1600, audioBitrate: 128 },
-  { height: 720, bitrate: 3000, audioBitrate: 128 },
-  { height: 1080, bitrate: 5500, audioBitrate: 128 }
+  { height: 480, bitrate: 1200, audioBitrate: 96 },
+  { height: 1080, bitrate: 5000, audioBitrate: 128 }
 ];
 
 function httpError(status) {
@@ -202,6 +201,13 @@ function installMedia(app, { rooms, authenticate, publish, cleanupInterval = 10_
     const aspect = video.width / video.height * (sarWidth > 0 && sarHeight > 0 ? sarWidth / sarHeight : 1);
     const available = qualities.filter(({ height }) => height <= sourceHeight);
     if (!available.length) available.push({ ...qualities[0], height: 2 * Math.floor(sourceHeight / 2) });
+    // A source between rungs (e.g. 720p) also gets a rung at its own height, so it never plays below its quality.
+    const above = qualities.find(({ height }) => height > sourceHeight);
+    const top = available[available.length - 1];
+    if (above && top.height < sourceHeight - 60) {
+      available.push({ height: 2 * Math.floor(sourceHeight / 2),
+        bitrate: Math.round(above.bitrate * sourceHeight / above.height), audioBitrate: above.audioBitrate });
+    }
     const id = randomUUID();
     const url = `/hls/${req.room.code}/${id}/master.m3u8`;
     const info = { kind: 'hls', id, name, duration, url };

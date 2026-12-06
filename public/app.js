@@ -457,7 +457,11 @@
       fetch(apiBase() + '/upload', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body), cache: 'no-store' })
         .then(function (r) { if (!r.ok) throw r; return r.json(); })
         .then(function (st) { u.id = st.uploadId; runParts(u, st); })
-        .catch(function (r) { if (u.cancelled) return; retryUpload(u, r && r.status === 507 ? 'The upload exceeds 8 GB or the Mac is low on storage.' : null); });
+        .catch(function (r) {
+          if (u.cancelled) return;
+          // The room was wiped (e.g. everyone left too long): start this file again from scratch.
+          if (r && r.status === 404 && u.id) { u.id = undefined; return retryUpload(u); }
+          retryUpload(u, r && r.status === 507 ? 'The upload exceeds 8 GB or the Mac is low on storage.' : null); });
     }
     function retryUpload(u, fatal) {
       if (u.cancelled) return;
@@ -496,7 +500,7 @@
         xhr.send(u.file.slice(n * partSize, Math.min(u.file.size, (n + 1) * partSize)));
         u.xhrs = (u.xhrs || []).concat(xhr);
       }
-      next(); next(); // 2 parts in flight
+      for (var k = 0; k < 4; k++) next(); // 4 parts in flight: fills a phone's upload link
     }
     function uploadDone(u, media) {
       if (upload === u) upload = null;
