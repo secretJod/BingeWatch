@@ -213,6 +213,10 @@ select{width:auto;appearance:none;-webkit-appearance:none;padding-right:14px;cur
 .bubble b{color:var(--accent2)}.bubble.out{opacity:0;transform:translateY(-8px)}
 @keyframes bin{from{opacity:0;transform:translateY(8px)}}
 
+/* portrait videos: a portrait box, never taller than ~70% of the screen */
+.playerbox.portrait{aspect-ratio:var(--ar);width:min(100%,calc(70vh * var(--ar)));width:min(100%,calc(70dvh * var(--ar)));margin-inline:auto}
+#room.cine .playerbox.portrait{width:100%}
+
 /* ===== cinema: short landscape screens or element fullscreen (class set by JS) ===== */
 #room.cine{display:block;position:relative;height:100vh;height:100dvh;overflow:hidden;background:#000}
 #room.cine .topbar,#room.cine .members,#room.cine .sheet-grip{display:none}

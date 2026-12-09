@@ -313,6 +313,17 @@
       if (mode === 'movie' && roomState && roomMedia && roomMedia.kind === 'hls' && roomMedia.id === hlsId) applyState(roomState);
       if (!hls) setBadge(hv.videoHeight ? hv.videoHeight + 'p' : 'auto');
     });
+    // Portrait videos get a portrait player box (capped to the screen height) instead of a tiny picture in 16:9.
+    function fitBox(box, v) {
+      if (!box) return;
+      var portrait = v.videoWidth > 0 && v.videoHeight > v.videoWidth * 1.05;
+      box.classList.toggle('portrait', portrait);
+      if (portrait) box.style.setProperty('--ar', String(v.videoWidth / v.videoHeight));
+    }
+    hv.addEventListener('loadedmetadata', function () { fitBox($('movieBox'), hv); });
+    hv.addEventListener('emptied', function () { var b = $('movieBox'); if (b) b.classList.remove('portrait'); });
+    video.addEventListener('loadedmetadata', function () { fitBox($('fileBox'), video); });
+    video.addEventListener('emptied', function () { var b = $('fileBox'); if (b) b.classList.remove('portrait'); });
     hv.addEventListener('playing', function () {
       var now = performance.now();
       if (mvStats.ttff === undefined && mvStats.loadAt) mvStats.ttff = Math.round(now - mvStats.loadAt);
