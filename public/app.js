@@ -137,15 +137,19 @@
       video.load();
       video.addEventListener('loadedmetadata', function once() {
         video.removeEventListener('loadedmetadata', once);
-        if (!roomMedia || roomMedia.kind !== 'file' || roomMedia.id !== localFileId) {
-          var sameName = roomMedia && roomMedia.kind === 'file' && roomMedia.name === f.name.slice(0, 200);
-          if (!sameName) send({ type: 'media', kind: 'file', id: localFileId, name: f.name.slice(0, 200), duration: isFinite(video.duration) && video.duration > 0 ? video.duration : 0 });
-        }
-        checkFileMatch();
+        // Joining: when the room already has a file, this picks our copy of it; replacing it is a separate action.
+        if (!roomMedia || roomMedia.kind !== 'file') announceLocalFile();
+        checkFileMatch(); renderSections();
       });
     });
+    function announceLocalFile() {
+      if (!localFile) return;
+      send({ type: 'media', kind: 'file', id: localFileId, name: localFile.name.slice(0, 200), duration: isFinite(video.duration) && video.duration > 0 ? video.duration : 0 });
+    }
+    $('fileReplaceBtn').onclick = function () { announceLocalFile(); $('fileReplace').classList.add('hidden'); };
     function checkFileMatch() {
       var w = $('fileWarn');
+      $('fileReplace').classList.toggle('hidden', !(localFileId && roomMedia && roomMedia.kind === 'file' && roomMedia.id !== localFileId && !viewing));
       if (viewing) { w.classList.add('hidden'); return; }
       if (!roomMedia || roomMedia.kind !== 'file') { w.classList.add('hidden'); return; }
       if (!localFileId) { w.textContent = 'Room is watching "' + roomMedia.name + '". Choose the same file on this device.'; w.classList.remove('hidden'); return; }
@@ -403,10 +407,20 @@
     }, 1000);
 
     // From the Mac: the button only shows when the Mac's movies folder has videos.
+    function macUi(state) {   // loading | ready | empty | error
+      $('macState').textContent = state === 'loading' ? 'Looking for videos on the Mac…' : '';
+      $('macState').classList.toggle('hidden', state !== 'loading');
+      $('macErr').classList.toggle('hidden', state !== 'error');
+      if (state !== 'ready') $('macListBtn').classList.add('hidden');
+      $('macEmpty').classList.toggle('hidden', state !== 'empty');
+    }
+    var macLoaded = false;
     function loadMacList(open) {
       if (!myToken) return;
       var ul = $('macList');
+      if (!macLoaded || open) macUi('loading');
       fetch(apiBase() + '/movies', { headers: authHeaders(), cache: 'no-store' }).then(function (r) { if (!r.ok) throw r; return r.json(); }).then(function (j) {
+        macLoaded = true; macUi(j.movies.length ? 'ready' : 'empty');
         ul.innerHTML = '';
         var none = !j.movies.length;
         $('macListBtn').classList.toggle('hidden', none); $('macEmpty').classList.toggle('hidden', !none);
@@ -417,8 +431,9 @@
           li.appendChild(b); ul.appendChild(li);
         });
         if (open && !none) ul.classList.remove('hidden');
-      }).catch(function () { if (open) toast('Couldn’t load videos from the Mac. Try again.'); });
+      }).catch(function () { macLoaded = false; macUi('error'); ul.classList.add('hidden'); });
     }
+    $('macRetry').onclick = function () { loadMacList(true); };
     $('macListBtn').onclick = function () {
       var ul = $('macList');
       if (!ul.classList.contains('hidden')) ul.classList.add('hidden'); else loadMacList(true);
@@ -435,10 +450,16 @@
     var upload = null; // {file, id, cancelled}
     $('uploadInput').addEventListener('change', function () {
       var f = this.files && this.files[0]; this.value = ''; if (!f) return;
-      if (upload) upload.cancelled = true;
+      cancelUpload();
       startUpload(f);
     });
-    $('upCancel').onclick = function () { if (upload) { upload.cancelled = true; (upload.xhrs || []).forEach(function (x) { try { x.abort(); } catch (e) {} }); } upload = null; $('upBox').classList.add('hidden'); mvStatus('Upload cancelled'); };
+    // A superseded upload is aborted and every callback checks it is still the current one.
+    function cancelUpload() {
+      if (upload) { upload.cancelled = true; (upload.xhrs || []).forEach(function (x) { try { x.abort(); } catch (e) {} }); }
+      upload = null;
+    }
+    function upLive(u) { return u && !u.cancelled && upload === u; }
+    $('upCancel').onclick = function () { cancelUpload(); $('upBox').classList.add('hidden'); mvStatus('Upload cancelled'); toast('Upload cancelled'); };
     function upUi(done, total, note) {
       $('upBox').classList.remove('hidden'); $('upBar').value = total ? done / total : 0;
       $('upText').textContent = Math.floor(total ? done / total * 100 : 0) + '% of ' + (total / 1048576).toFixed(0) + ' MB' + (note ? ' — ' + note : '');
@@ -449,15 +470,15 @@
       var body = { name: f.name, size: f.size }; if (prevId) body.uploadId = prevId;
       fetch(apiBase() + '/upload', { method: 'POST', headers: authHeaders(true), body: JSON.stringify(body), cache: 'no-store' })
         .then(function (r) { if (!r.ok) throw r; return r.json(); })
-        .then(function (st) { u.id = st.uploadId; runParts(u, st); })
+        .then(function (st) { if (!upLive(u)) return; u.id = st.uploadId; runParts(u, st); })
         .catch(function (r) {
-          if (u.cancelled) return;
+          if (!upLive(u)) return;
           // The room was wiped (e.g. everyone left too long): start this file again from scratch.
           if (r && r.status === 404 && u.id) { u.id = undefined; return retryUpload(u); }
           retryUpload(u, r && r.status === 507 ? 'The upload exceeds 8 GB or the Mac is low on storage.' : null); });
     }
     function retryUpload(u, fatal) {
-      if (u.cancelled) return;
+      if (!upLive(u)) return;
       if (fatal || ++u.tries > 8) { upload = null; $('upBox').classList.add('hidden'); return toast(fatal || 'Upload interrupted. Select the same file to resume.'); }
       upUi(Number($('upBar').value) * u.file.size, u.file.size, 'Connection interrupted. Retrying…');
       setTimeout(function () { if (!u.cancelled && upload === u) startUpload(u.file, u.id); }, Math.min(15000, 1000 * Math.pow(2, u.tries)));
@@ -470,9 +491,10 @@
       var started = false;
       var partSize = st.partSize, inflight = {}, doneBytes = st.received.length * partSize, failed = false, active = 0;
       if (st.media) { started = true; if (!todo.length) return uploadDone(u, st.media); onMedia(st.media); }
-      function progress() { var b = doneBytes; for (var k in inflight) b += inflight[k]; upUi(Math.min(b, u.file.size), u.file.size, started ? 'Uploading during playback. Keep this page open.' : ''); }
+      function progress() {
+        if (!upLive(u)) return; var b = doneBytes; for (var k in inflight) b += inflight[k]; upUi(Math.min(b, u.file.size), u.file.size, started ? 'Uploading during playback. Keep this page open.' : ''); }
       function next() {
-        if (u.cancelled || failed) return;
+        if (!upLive(u) || failed) return;
         if (!todo.length) { if (!active) { if (started) uploadDone(u, null); else mvStatus('Upload complete. Preparing playback…'); } return; }
         var n = todo.shift(); active++;
         var xhr = new XMLHttpRequest();
@@ -482,6 +504,7 @@
         xhr.upload.onprogress = function (e) { inflight[n] = e.loaded; progress(); };
         xhr.onload = function () {
           active--; delete inflight[n];
+          if (!upLive(u)) return;
           if (xhr.status !== 200) { if (xhr.status === 409) { todo.push(n); return setTimeout(next, 500); } failed = true; return retryUpload(u); }
           doneBytes += Math.min(partSize, u.file.size - n * partSize); progress(); u.tries = 0;
           var j = null; try { j = JSON.parse(xhr.responseText); } catch (e) {}
@@ -489,14 +512,15 @@
           if (j && j.media && !todo.length && !active) return uploadDone(u, null);
           next();
         };
-        xhr.onerror = xhr.ontimeout = function () { active--; delete inflight[n]; if (!failed) { failed = true; retryUpload(u); } };
+        xhr.onerror = xhr.ontimeout = function () { active--; delete inflight[n]; if (upLive(u) && !failed) { failed = true; retryUpload(u); } };
         xhr.send(u.file.slice(n * partSize, Math.min(u.file.size, (n + 1) * partSize)));
         u.xhrs = (u.xhrs || []).concat(xhr);
       }
       for (var k = 0; k < 4; k++) next(); // 4 parts in flight: fills a phone's upload link
     }
     function uploadDone(u, media) {
-      if (upload === u) upload = null;
+      if (!upLive(u)) return;
+      upload = null;
       $('upBox').classList.add('hidden'); mvStatus('Upload complete'); if (media) onMedia(media);
     }
 
@@ -835,10 +859,15 @@
       var playing = !!roomMedia && ((mode === 'movie' && !!hlsId) || (mode === 'file' && !!video.src) || mode === 'youtube' ||
         (mode === 'tab' && (roomMedia.kind === 'tab' || !!tabStream)));
       $('room').classList.toggle('has-player', playing);
-      document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.section === sec); });
+      var anyTab = false;
+      document.querySelectorAll('.tab').forEach(function (b) {
+        var on = b.dataset.section === sec; anyTab = anyTab || on;
+        b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); b.tabIndex = on ? 0 : -1;
+      });
+      if (!anyTab) document.querySelector('.tab').tabIndex = 0;
       document.querySelectorAll('.pane').forEach(function (p) { p.classList.toggle('hidden', p.dataset.pane !== sec); });
       $('movieBox').classList.toggle('hidden', mode !== 'movie'); $('streamCtl').classList.toggle('hidden', mode !== 'movie');
-      $('fileBox').classList.toggle('hidden', mode !== 'file'); $('fileCtl').classList.toggle('hidden', mode !== 'file');
+      $('fileBox').classList.toggle('hidden', mode !== 'file' || !video.getAttribute('src')); $('fileCtl').classList.toggle('hidden', mode !== 'file');
       renderLink();
       var w = $('waitingFor'), first = members[0];
       w.classList.toggle('hidden', !empty || !first || !me || first.id === me.id);
@@ -867,7 +896,15 @@
       if (m === 'youtube' && roomMedia && roomMedia.kind === 'youtube') ytLoad(roomMedia.id);
       if (roomState) applyState(roomState);
     }
-    document.querySelectorAll('.tab').forEach(function (b) { b.onclick = function () { openSection(b.dataset.section); }; });
+    var tabBtns = Array.prototype.slice.call(document.querySelectorAll('.tab'));
+    tabBtns.forEach(function (b, i) {
+      b.onclick = function () { openSection(b.dataset.section); };
+      b.onkeydown = function (e) {   // WAI-ARIA tabs: arrows/Home/End move and select
+        var k = e.key, j = k === 'ArrowRight' ? i + 1 : k === 'ArrowLeft' ? i - 1 : k === 'Home' ? 0 : k === 'End' ? tabBtns.length - 1 : null;
+        if (j == null) return; e.preventDefault();
+        var t = tabBtns[(j + tabBtns.length) % tabBtns.length]; openSection(t.dataset.section); t.focus();
+      };
+    });
     document.querySelectorAll('.pick-btn').forEach(function (b) { b.onclick = function () { openSection(b.dataset.go); }; });
     $('fileModeBtn').onclick = function () { chosen = true; setMode('file'); checkFileMatch(); };
     $('streamModeBtn').onclick = function () { setMode('movie'); };
@@ -892,7 +929,7 @@
     }, 2000);
 
     // ---------- Countdown / other mode ----------
-    $('cdBtn').onclick = function () { send({ type: 'countdown', seconds: 3 }); };
+    $('cdBtn').onclick = function () { send({ type: 'countdown', seconds: 3, source: 'other' }); };
     $('posBtn').onclick = function () {
       var t = parseTime($('posInput').value); if (t == null) return toast('Enter a time like 12:34 or 1:02:30.');
       send({ type: 'position', t: t, playing: true });
@@ -900,7 +937,9 @@
       $('posInput').value = '';
     };
     var cdTimer = null;
-    function runCountdown(startAt) {
+    function runCountdown(startAt, source) {
+      // An Other App countdown moves everyone to Other App and never starts an in-room player.
+      if (source === 'other') { chosen = true; if (mode !== 'other') setMode('other'); }
       var ov = $('countdown'), num = $('cdNum'); ov.classList.remove('hidden'); clearInterval(cdTimer);
       cdTimer = setInterval(function () {
         var left = (startAt - serverNow()) / 1000;
@@ -908,7 +947,7 @@
         else if (left > -1.5) num.textContent = 'GO';
         else { clearInterval(cdTimer); ov.classList.add('hidden'); }
       }, 50);
-      if (mode !== 'other' && player() && player().ready()) {
+      if (source !== 'other' && mode !== 'other' && player() && player().ready()) {
         setTimeout(function () { var p = player(); if (p && p.ready() && !p.playing()) p.play(); }, Math.max(0, startAt - serverNow()));
       }
     }
@@ -1109,7 +1148,7 @@
             renderTabBar(); break;
           case 'chat': addChat(m, false, true); break;
           case 'react': floatEmoji(m.emoji, m.name); break;
-          case 'countdown': runCountdown(m.startAt); break;
+          case 'countdown': runCountdown(m.startAt, m.source); break;
           case 'peer-position': peerPos[m.from] = { t: m.t, playing: m.playing, rx: Date.now() }; break;
           case 'shared-file': onSharedFile(m); break;
           case 'session-ended': wipeSession('Session ended. Room data was cleared.'); break;

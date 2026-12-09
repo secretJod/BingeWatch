@@ -17,7 +17,8 @@ Client -> server:
 - `control` {action:"play"|"pause"|"seek"|"rate", t, rate}   (t = media seconds)
 - `chat` {text}  (max 500 chars)
 - `react` {emoji}
-- `countdown` {seconds}           (for 3rd-party-app mode)
+- `countdown` {seconds, source?}  (source 'other' = Other App countdown: recipients switch to Other App and
+                                   no in-room player autoplays; 'player' or absent = legacy, ready players start at GO)
 - `position` {t, playing}         (heartbeat every 2s from each client, for drift display)
 Server -> client:
 - `welcome` {you:{id,name}, members:[{id,name}], state, media, chat:[last 100], serverNow}
@@ -28,7 +29,7 @@ Server -> client:
    Expected position now = playing ? t + (serverNow - at)/1000*rate : t
 - `chat` {from, name, text, ts}
 - `react` {from, name, emoji}
-- `countdown` {from, startAt}     (server ms when both press play)
+- `countdown` {from, startAt, source?} (server ms when both press play; source echoed when sent)
 - `peer-position` {from, t, playing}
 - `error` {message}
 

@@ -588,11 +588,13 @@ function createAppServer({ heartbeatInterval = 30_000, emptyMovieGrace = default
           break;
         }
         case 'countdown': {
-          const { seconds } = message;
-          if (!Number.isFinite(seconds) || seconds <= 0) {
+          const { seconds, source } = message;
+          if (!Number.isFinite(seconds) || seconds <= 0 || (source !== undefined && source !== 'other' && source !== 'player')) {
             return fail('Invalid countdown');
           }
-          broadcast(room, { type: 'countdown', from, startAt: now + Math.min(10, seconds) * 1000 });
+          const countdown = { type: 'countdown', from, startAt: now + Math.min(10, seconds) * 1000 };
+          if (source) countdown.source = source;
+          broadcast(room, countdown);
           break;
         }
         case 'position': {

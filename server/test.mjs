@@ -203,6 +203,10 @@ test('validates JSON and bounds playback messages', { timeout: 5000 }, async (t)
   const before = Date.now();
   host.send({ type: 'countdown', seconds: 1e100 });
   const { startAt } = await viewer.receive('countdown');
+  host.send({ type: 'countdown', seconds: 3, source: 'other' });
+  assert.equal((await viewer.receive('countdown')).source, 'other');
+  host.send({ type: 'countdown', seconds: 3, source: 'netflix' });
+  assert.equal((await host.receive('error')).message, 'Invalid countdown');
   assert.ok(startAt >= before + 10_000 && startAt <= Date.now() + 10_000);
 });
 

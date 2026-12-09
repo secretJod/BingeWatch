@@ -69,9 +69,9 @@
 
   <main class="stage">
     <nav class="tabs" role="tablist" aria-label="What to watch">
-      <button class="tab" data-section="video" role="tab"><svg class="ic"><use href="#i-film"/></svg><span>Video File</span></button>
-      <button class="tab" data-section="link" role="tab"><svg class="ic"><use href="#i-link"/></svg><span>Link</span></button>
-      <button class="tab" data-section="other" role="tab"><svg class="ic"><use href="#i-tv"/></svg><span>Other App</span></button>
+      <button class="tab" data-section="video" role="tab" id="tab-video" aria-controls="pane-video" aria-selected="false" tabindex="-1"><svg class="ic"><use href="#i-film"/></svg><span>Video File</span></button>
+      <button class="tab" data-section="link" role="tab" id="tab-link" aria-controls="pane-link" aria-selected="false" tabindex="-1"><svg class="ic"><use href="#i-link"/></svg><span>Link</span></button>
+      <button class="tab" data-section="other" role="tab" id="tab-other" aria-controls="pane-other" aria-selected="false" tabindex="-1"><svg class="ic"><use href="#i-tv"/></svg><span>Other App</span></button>
     </nav>
 
     <div class="pane" data-pane="empty">
@@ -86,23 +86,26 @@
       </div>
     </div>
 
-    <div class="pane hidden" data-pane="video">
+    <div id="upBox" class="upbox hidden" role="status"><div class="up-top"><span id="upText" class="up-text"></span><button id="upCancel" class="btn small ghost">Cancel Upload</button></div><progress id="upBar" max="1" value="0" aria-label="Upload progress"></progress></div>
+
+    <div class="pane hidden" data-pane="video" id="pane-video" role="tabpanel" aria-labelledby="tab-video">
       <div id="movieBox" class="playerbox"><video id="hlsVideo" playsinline webkit-playsinline controls preload="auto"></video>
         <span id="qBadge" class="qbadge hidden">auto</span></div>
-      <div id="fileBox" class="playerbox hidden"><video id="video" playsinline webkit-playsinline controls preload="metadata"></video></div>
       <div id="streamCtl" class="card controls">
         <div class="row movie-row">
           <label class="btn primary filebtn"><svg class="ic"><use href="#i-upload"/></svg>Choose a Video<input id="uploadInput" type="file" accept="video/*"></label>
           <button id="macListBtn" class="btn hidden"><svg class="ic"><use href="#i-folder"/></svg>From the Mac</button>
           <select id="qSelect" class="hidden" aria-label="Quality"><option value="-1">Auto quality</option></select>
         </div>
-        <div id="upBox" class="upbox hidden"><div class="up-top"><span id="upText" class="up-text"></span><button id="upCancel" class="btn small ghost">Cancel Upload</button></div><progress id="upBar" max="1" value="0"></progress></div>
+        <p id="macState" class="status hidden" role="status"></p>
         <ul id="macList" class="maclist hidden"></ul>
         <p id="movieStatus" class="status"></p>
         <p id="movieWarn" class="warn hidden"></p>
         <p id="macEmpty" class="hint hidden">Put videos in the Mac’s Movies folder to pick them here.</p>
+        <p id="macErr" class="warn hidden">Couldn’t reach the Mac’s video list. <button id="macRetry" class="linkbtn">Try Again</button></p>
         <p class="hint">Plays for everyone while it uploads; quality adapts to each device. <button id="fileModeBtn" class="linkbtn">We both already have this file</button></p>
       </div>
+      <div id="fileBox" class="playerbox hidden"><video id="video" playsinline webkit-playsinline controls preload="metadata"></video></div>
       <div id="fileCtl" class="card controls hidden">
         <div class="row wrap">
           <label class="btn primary filebtn"><svg class="ic"><use href="#i-folder"/></svg>Choose the Same File<input id="fileInput" type="file" accept="video/*"></label>
@@ -110,11 +113,12 @@
         <p id="shareStatus" class="warn hidden"></p>
         <p id="bufInfo" class="status hidden"></p>
         <p id="fileWarn" class="warn hidden"></p>
+        <div id="fileReplace" class="row wrap hidden"><button id="fileReplaceBtn" class="btn">Use My File for Everyone</button></div>
         <p class="hint">Each person opens their own copy; only play, pause and seek are shared. <button id="streamModeBtn" class="linkbtn">Back</button></p>
       </div>
     </div>
 
-    <div class="pane hidden" data-pane="link">
+    <div class="pane hidden" data-pane="link" id="pane-link" role="tabpanel" aria-labelledby="tab-link">
       <div id="ytBox" class="playerbox hidden"><div id="ytPlayer"></div></div>
       <div id="tabBox" class="playerbox hidden"><video id="tabVideo" playsinline webkit-playsinline autoplay muted></video><div id="tabSoundHint" class="soundhint hidden">🔇 Tap for sound</div></div>
       <div class="card controls">
@@ -155,7 +159,7 @@
       </div>
     </div>
 
-    <div class="pane hidden" data-pane="other">
+    <div class="pane hidden" data-pane="other" id="pane-other" role="tabpanel" aria-labelledby="tab-other">
       <div class="card explain">
         <div class="explain-icon"><svg class="ic"><use href="#i-tv"/></svg></div>
         <h3>Watching on Netflix, Prime Video or another app?</h3>
