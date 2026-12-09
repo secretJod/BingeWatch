@@ -21,11 +21,12 @@ Your own computer is the server. No accounts, no cloud storage, and nothing is k
   watching never wait. If one viewer's buffer runs low, the room pauses for them instead of drifting apart.
 - **💬 Chat & reactions** — side panel on desktop, bottom sheet on phones, floating emoji, and a phone cinema mode
   with a chat overlay in landscape.
-- **📁 Other sources** — both have the same file (*Local file*), a *YouTube* link, a phone-to-phone relay
-  (*Share my movie*), or a 3-2-1 synced countdown for any other app (*Other app*).
-- **🖥 Share Tab** — play a video on any website in desktop Chrome and stream that tab to everyone's phone
-  over WebRTC; anyone can play, pause and seek it (see [Share Tab](#share-tab)).
-- **🔒 Private by design** — no database and no accounts. Rooms live in memory; **End movie & wipe** deletes the
+- **🧭 Three simple sources** — **Video File** (*Choose a Video* from this device or *From the Mac*; or *We both
+  already have this file*), **Link** (paste a YouTube or any video page link and tap *Watch Together*, or
+  *Share My Tab Instead*), and **Other App** (3-2-1 synced countdown for Netflix, Prime and the like).
+- **🔗 Link** — YouTube plays in a synced player; any other page syncs everyone's own tab through the extension,
+  or the host streams a Chrome tab to every phone over WebRTC (see [Link](#link)).
+- **🔒 Private by design** — no database and no accounts. Rooms live in memory; **End Session** deletes the
   uploaded movie, every transcoded segment and the chat history immediately. Per-member access tokens on every stream.
 
 ## Quick start
@@ -45,10 +46,11 @@ npm install
 Send this link: https://something-random.trycloudflare.com
 ```
 
-1. Open the link, enter your name and tap **Create room**.
-2. Tap **Share link** and send it to your partner — they open it in Safari or Chrome on their phone.
-3. **Movie → Upload from this device** (over Wi-Fi is fastest) or **Pick from Mac** (files in `./movies`).
-4. Watch. When you're done, tap **End movie & wipe**.
+1. Open the link, enter your name and tap **Create Room**.
+2. Tap **Invite** and send it to your partner — they open it in Safari or Chrome on their phone.
+3. **Video File → Choose a Video** (over Wi-Fi is fastest) or **From the Mac** (files in `./movies`; shown only
+   when there are some). For YouTube or another site use **Link**.
+4. Watch. When you're done, open **⋯ → End Session**.
 
 The link works while the host machine is on and `share.sh` is running. Local only: `npm start` → http://localhost:8080.
 
@@ -102,14 +104,14 @@ BW_METRICS=1 npm start      # JSON metrics every 5 s (no user content) …
 ```
 
 Measured on an Apple M2 (localhost): first frame ≈ 0.3 s, seek-to-play ≈ 1.2 s, A/B drift after seek 0.00 s,
-runtime disk back to 0 B and no leaked workers after **End movie & wipe**.
+runtime disk back to 0 B and no leaked workers after **End Session**.
 
 ## Configuration
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8080` | HTTP/WebSocket port |
-| `BW_MOVIES_DIR` | `./movies` | Movies offered by **Pick from Mac** (never deleted) |
+| `BW_MOVIES_DIR` | `./movies` | Movies offered by **From the Mac** (never deleted) |
 | `BW_METRICS` | off | `1` writes metrics JSON lines for `monitor.sh` |
 
 ## Project layout
@@ -121,7 +123,13 @@ scripts/     share.sh (server + tunnel), e2e.mjs, monitor.sh, leakcheck.sh
 docs/        Protocol specification and screenshots
 ```
 
-## Share Tab
+## Link
+
+Paste a link under **Link** and tap **Watch Together**: a YouTube link plays in the synced YouTube player; any other
+page starts [Sync mode](#watch-together-on-a-site-sync-mode-no-screen-sharing). For sites where that doesn't work,
+use **Share My Tab Instead**.
+
+### Share My Tab Instead
 
 Watch a video from any website together: the host plays it in a normal Chrome tab on a computer and the tab's
 picture and sound go live to every member over WebRTC (peer-to-peer; the server only relays signalling).
@@ -134,14 +142,14 @@ picture and sound go live to every member over WebRTC (peer-to-peer; the server 
 1. **Install the extension (host only, once)** so others can control playback: open `chrome://extensions`, turn on
    *Developer mode*, click *Load unpacked* and pick the `extension/` folder of this repository
    (details in `extension/README.md`). Without it, streaming still works but only the host can play/pause.
-2. Open the video in a normal tab. In the BingeWatch room open **Share Tab → Share a Tab**, pick that tab and
+2. Open the video in a normal tab. In the BingeWatch room open **Link → Share My Tab Instead**, pick that tab and
    **tick "Share tab audio"** — otherwise viewers get no sound.
-3. Members see the stream on the **Share Tab** pane (tap *unmute* once) and use Play/Pause, −10s/+10s and the
+3. Members see the stream in the **Link** section (tap *Unmute* once) and use Play/Pause, −10s/+10s and the
    seek bar; commands reach the real video in the host's tab. Chat and reactions work as usual.
 
 Notes:
 - Sites that protect video with DRM show a **black picture** to viewers — that is the site blocking capture;
-  use **Other app** (synced countdown) for those.
+  use **Other App** (synced countdown) for those.
 - Quality depends on the host computer's **upload** speed: each viewer gets their own stream (720p, up to 30 fps).
 - Sharing needs Chrome (or Edge) on a computer; phones and tablets can watch and control but not share.
 - Only a public STUN server is used (no TURN), so some strict networks may fail to connect.
@@ -151,7 +159,7 @@ Notes:
 ### Watch Together on a Site (Sync mode, no screen sharing)
 
 Like Teleparty: everyone plays the movie page on their own screen and only play/pause/seek travel.
-Paste the movie page link under **Share Tab → Watch Together on This Site**. Each member taps **Open the Movie Page**,
+Paste the movie page link under **Link → Watch Together**. Each member taps **Open the Video Page**,
 starts the movie once (or clicks the extension's toolbar button on that tab) and from then on play, pause and seek
 on any member's site reach everyone; a member more than 1.5 s off is seeked back. Every member needs Chrome on a
 computer with the extension (the Expo phone app does the same on phones); members without it are told to install it.
@@ -159,10 +167,10 @@ Each member needs their own access to the site (their own login/subscription).
 
 ## Limitations
 
-- Apps such as Netflix or Prime can't be controlled from a web page — use **Other app** (synced countdown).
+- Apps such as Netflix or Prime can't be controlled from a web page — use **Other App** (synced countdown).
 - Movie mode quality is bounded by the host's **upload** bandwidth (≈ 5 Mbps for 720p, 10 Mbps for 1080p per viewer).
 - Uploaded movies up to **8 GB** (≈ 2 h at high quality); the host keeps 3 GB of disk free. Rooms are wiped
-  3 minutes after the movie ends, 5 minutes after everyone leaves, or on **End movie & wipe**.
+  3 minutes after the movie ends, 5 minutes after everyone leaves, or on **End Session**.
 - Formats are whatever ffmpeg can read; the output is H.264/AAC, which plays everywhere.
 
 ## How it was built

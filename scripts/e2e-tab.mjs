@@ -64,7 +64,7 @@ try {
   const host = await join(hostCtx, `${base}/r/${code}`, 'Host');
   const viewer = await join(viewCtx, `${base}/r/${code}`, 'Phone');
   await sleep(1000);
-  await host.evaluate(() => { document.querySelector('.tab[data-mode="tab"]')?.click(); });
+  await host.evaluate(() => { document.querySelector('.tab[data-section="link"]')?.click(); });
   await host.click('#tabShareBtn');
   const got = await until(() => viewer.evaluate(() => { const s = document.getElementById('tabVideo').srcObject; return s && s.getAudioTracks().length && s.getVideoTracks().length; }));
   check(!!got, 'viewer receives both a video and an audio track');
@@ -120,7 +120,7 @@ try {
     `http://127.0.0.1:${sitePort}/`);
   // Script-level `let pinnedTab` is reachable from the worker's global scope.
   await sw.evaluate(async (id) => { await ready; pinnedTab = id; }, movieTabId);
-  await room.evaluate(() => { document.querySelector('.tab[data-mode="tab"]')?.click(); });
+  await room.evaluate(() => { document.querySelector('.tab[data-section="link"]')?.click(); });
   await room.click('#tabShareBtn');
   check(!!await until(() => room.evaluate(() => document.getElementById('tabExtNote').classList.contains('hidden'))), 'room page sees the extension');
   // Never page.evaluate() in the movie tab: Playwright evaluates with a user gesture, which would
@@ -155,9 +155,9 @@ try {
   const [A, B] = members;
   try {
     await sleep(1000);
-    await A.room.evaluate(() => { document.querySelector('.tab[data-mode="tab"]')?.click(); });
+    await A.room.evaluate(() => { document.querySelector('.tab[data-section="link"]')?.click(); });
     await A.room.fill('#siteUrl', siteUrl);
-    await A.room.click('#siteSyncBtn');
+    await A.room.click('#linkBtn');
     check(!!await until(() => B.room.evaluate(() => !document.getElementById('siteActive').classList.contains('hidden'))), 'B sees the site and an Open button');
     check(await B.room.evaluate(() => document.getElementById('siteExtNote').classList.contains('hidden')), 'B with the extension gets no install note');
     for (const m of members) {

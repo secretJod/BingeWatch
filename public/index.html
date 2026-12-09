@@ -20,7 +20,8 @@
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
-  <symbol id="i-cast" viewBox="0 0 24 24"><path d="M4 18a2 2 0 0 1 2 2M4 14a6 6 0 0 1 6 6M4 10a10 10 0 0 1 10 10M4 6V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 21h8M8 2l4 4 4-4"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></symbol>
   <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></symbol>
@@ -67,102 +68,98 @@
   </header>
 
   <main class="stage">
-    <nav class="tabs" role="tablist" aria-label="Video source">
-      <button class="tab active" data-mode="movie" role="tab"><svg class="ic"><use href="#i-film"/></svg><span>Room Stream</span></button>
-      <button class="tab" data-mode="file" role="tab"><svg class="ic"><use href="#i-folder"/></svg><span>Local File</span></button>
-      <button class="tab" data-mode="youtube" role="tab"><svg class="ic"><use href="#i-play"/></svg><span>YouTube</span></button>
-      <button class="tab" data-mode="tab" role="tab"><svg class="ic"><use href="#i-share"/></svg><span>Share Tab</span></button>
-      <button class="tab" data-mode="other" role="tab"><svg class="ic"><use href="#i-cast"/></svg><span>Other App</span></button>
+    <nav class="tabs" role="tablist" aria-label="What to watch">
+      <button class="tab" data-section="video" role="tab"><svg class="ic"><use href="#i-film"/></svg><span>Video File</span></button>
+      <button class="tab" data-section="link" role="tab"><svg class="ic"><use href="#i-link"/></svg><span>Link</span></button>
+      <button class="tab" data-section="other" role="tab"><svg class="ic"><use href="#i-tv"/></svg><span>Other App</span></button>
     </nav>
 
-    <div class="pane" data-pane="movie">
-      <div class="playerbox"><video id="hlsVideo" playsinline webkit-playsinline controls preload="auto"></video>
+    <div class="pane" data-pane="empty">
+      <div class="card pick">
+        <h3>What do you want to watch?</h3>
+        <div class="pick-grid">
+          <button class="pick-btn" data-go="video"><svg class="ic"><use href="#i-film"/></svg><span><b>Video File</b><small>A movie on your phone or the Mac</small></span></button>
+          <button class="pick-btn" data-go="link"><svg class="ic"><use href="#i-link"/></svg><span><b>Link</b><small>YouTube or any video page</small></span></button>
+          <button class="pick-btn" data-go="other"><svg class="ic"><use href="#i-tv"/></svg><span><b>Other App</b><small>Netflix, Prime Video and more</small></span></button>
+        </div>
+        <p id="waitingFor" class="hint hidden"></p>
+      </div>
+    </div>
+
+    <div class="pane hidden" data-pane="video">
+      <div id="movieBox" class="playerbox"><video id="hlsVideo" playsinline webkit-playsinline controls preload="auto"></video>
         <span id="qBadge" class="qbadge hidden">auto</span></div>
-      <div class="card controls">
+      <div id="fileBox" class="playerbox hidden"><video id="video" playsinline webkit-playsinline controls preload="metadata"></video></div>
+      <div id="streamCtl" class="card controls">
         <div class="row movie-row">
-          <label class="btn primary filebtn"><svg class="ic"><use href="#i-upload"/></svg>Upload Video<input id="uploadInput" type="file" accept="video/*"></label>
-          <button id="macListBtn" class="btn"><svg class="ic"><use href="#i-folder"/></svg>Browse Mac</button>
+          <label class="btn primary filebtn"><svg class="ic"><use href="#i-upload"/></svg>Choose a Video<input id="uploadInput" type="file" accept="video/*"></label>
+          <button id="macListBtn" class="btn hidden"><svg class="ic"><use href="#i-folder"/></svg>From the Mac</button>
           <select id="qSelect" class="hidden" aria-label="Quality"><option value="-1">Auto quality</option></select>
         </div>
         <div id="upBox" class="upbox hidden"><div class="up-top"><span id="upText" class="up-text"></span><button id="upCancel" class="btn small ghost">Cancel Upload</button></div><progress id="upBar" max="1" value="0"></progress></div>
         <ul id="macList" class="maclist hidden"></ul>
         <p id="movieStatus" class="status"></p>
         <p id="movieWarn" class="warn hidden"></p>
-        <p class="hint">Upload a video or choose one from the Mac. Playback quality adjusts automatically and can start while it uploads.</p>
+        <p id="macEmpty" class="hint hidden">Put videos in the Mac’s Movies folder to pick them here.</p>
+        <p class="hint">Plays for everyone while it uploads; quality adapts to each device. <button id="fileModeBtn" class="linkbtn">We both already have this file</button></p>
       </div>
-    </div>
-
-    <div class="pane hidden" data-pane="file">
-      <div class="playerbox"><video id="video" playsinline webkit-playsinline controls preload="metadata"></video></div>
-      <div class="card controls">
+      <div id="fileCtl" class="card controls hidden">
         <div class="row wrap">
-          <label class="btn filebtn"><svg class="ic"><use href="#i-folder"/></svg>Choose File<input id="fileInput" type="file" accept="video/*"></label>
-          <button id="shareFileBtn" class="btn primary hidden"><svg class="ic"><use href="#i-share"/></svg>Stream to Room</button>
-          <button id="stopShareBtn" class="btn hidden"><svg class="ic"><use href="#i-stop"/></svg>Stop Stream</button>
+          <label class="btn primary filebtn"><svg class="ic"><use href="#i-folder"/></svg>Choose the Same File<input id="fileInput" type="file" accept="video/*"></label>
         </div>
         <p id="shareStatus" class="warn hidden"></p>
         <p id="bufInfo" class="status hidden"></p>
         <p id="fileWarn" class="warn hidden"></p>
-        <p class="hint">Everyone selects the same video on their device — or one person taps <b>Stream to Room</b>: it uploads to the host and playback starts in seconds, with quality adjusted for each device. Deleted when the session ends.</p>
+        <p class="hint">Each person opens their own copy; only play, pause and seek are shared. <button id="streamModeBtn" class="linkbtn">Back</button></p>
       </div>
     </div>
 
-    <div class="pane hidden" data-pane="youtube">
-      <div class="playerbox"><div id="ytPlayer"></div></div>
+    <div class="pane hidden" data-pane="link">
+      <div id="ytBox" class="playerbox hidden"><div id="ytPlayer"></div></div>
+      <div id="tabBox" class="playerbox hidden"><video id="tabVideo" playsinline webkit-playsinline autoplay muted></video><div id="tabSoundHint" class="soundhint hidden">🔇 Tap for sound</div></div>
       <div class="card controls">
-        <div class="row">
-          <input id="ytUrl" placeholder="Paste a YouTube link" inputmode="url" aria-label="YouTube link">
-          <button id="ytLoad" class="btn primary">Load Video</button>
+        <form id="linkForm" class="row">
+          <input id="siteUrl" type="url" maxlength="2000" placeholder="Paste a link (YouTube or any video page)" inputmode="url" autocomplete="off" aria-label="Video link">
+          <button id="linkBtn" class="btn primary">Watch Together</button>
+        </form>
+        <div id="siteActive" class="hidden">
+          <p class="status">Everyone plays <b id="siteName"></b> in their own tab; play, pause and seek stay in sync. <span id="siteSyncState"></span></p>
+          <div class="row wrap"><button id="siteOpenBtn" class="btn primary">Open the Video Page</button></div>
+          <p id="siteExtNote" class="warn hidden">Install the BingeWatch Tab Control extension (Chrome on a computer) to stay in sync. <a href="https://github.com/secretJod/BingeWatch#link" target="_blank" rel="noopener">How to Install</a></p>
         </div>
-      </div>
-    </div>
-
-    <div class="pane hidden" data-pane="tab">
-      <div class="playerbox"><video id="tabVideo" playsinline webkit-playsinline autoplay muted></video><div id="tabSoundHint" class="soundhint hidden">🔇 Tap for sound</div></div>
-      <div class="card controls">
         <div id="tabViewer" class="hidden">
           <div class="row wrap">
             <button id="tabBack" class="btn" aria-label="Back 10 seconds">−10s</button>
             <button id="tabPlay" class="btn primary">Play</button>
             <button id="tabFwd" class="btn" aria-label="Forward 10 seconds">+10s</button>
-            <button id="tabUnmute" class="btn ghost">Tap to unmute</button>
+            <button id="tabUnmute" class="btn ghost">Unmute</button>
             <select id="tabQuality" aria-label="Picture quality">
               <option value="auto">Quality: Auto</option>
               <option value="high">High (1080p)</option>
               <option value="medium">Medium (720p)</option>
-              <option value="saver">Data saver (480p)</option>
+              <option value="saver">Data Saver (480p)</option>
             </select>
           </div>
           <div class="row"><input id="tabSeek" type="range" min="0" max="0" step="1" value="0" aria-label="Seek"><span id="tabTime" class="status">0:00</span></div>
         </div>
-        <div class="row wrap">
-          <button id="tabShareBtn" class="btn primary"><svg class="ic"><use href="#i-share"/></svg>Share a Tab</button>
-          <button id="tabStopBtn" class="btn hidden"><svg class="ic"><use href="#i-stop"/></svg>Stop Sharing</button>
-          <button id="tabFillBtn" class="btn hidden" aria-pressed="true">Showing Only the Video</button>
-        </div>
-        <div id="siteBox" class="sitebox">
+        <div id="tabHostBox" class="tabhost">
           <div class="row wrap">
-            <input id="siteUrl" type="url" maxlength="2000" placeholder="Movie page link (https://…)" aria-label="Movie page link">
-            <button id="siteSyncBtn" class="btn">Watch Together on This Site</button>
+            <button id="tabShareBtn" class="btn"><svg class="ic"><use href="#i-share"/></svg>Share My Tab Instead</button>
+            <button id="tabStopBtn" class="btn hidden"><svg class="ic"><use href="#i-stop"/></svg>Stop Sharing</button>
+            <button id="tabFillBtn" class="btn hidden" aria-pressed="true">Showing Only the Video</button>
           </div>
-          <div id="siteActive" class="hidden">
-            <p class="status">Everyone plays <b id="siteName"></b> on their own screen; play, pause and seek stay in sync. <span id="siteSyncState"></span></p>
-            <div class="row wrap"><button id="siteOpenBtn" class="btn primary">Open the Movie Page</button></div>
-            <p id="siteExtNote" class="warn hidden">Open the movie page and install the BingeWatch Tab Control extension (Chrome on a computer) so your playback stays in sync. <a href="https://github.com/secretJod/BingeWatch#share-tab" target="_blank" rel="noopener">How to install</a></p>
-          </div>
+          <p class="hint">Works on any site, even without the extension; the picture comes from your computer.</p>
         </div>
         <p id="tabStatus" class="status"></p>
-        <p id="tabExtNote" class="warn hidden">Install the BingeWatch Tab Control extension so others can control playback. <a href="https://github.com/secretJod/BingeWatch#share-tab" target="_blank" rel="noopener">How to install</a></p>
-        <p id="tabNoSupport" class="warn hidden">Share Tab works from Chrome on a computer.</p>
-        <p class="hint">Play a video in another Chrome tab, tap <b>Share a Tab</b>, pick that tab and tick <b>Share tab audio</b>. If others see a black picture, that site blocks capture (DRM) — use <b>Other App</b> instead.</p>
+        <p id="tabExtNote" class="warn hidden">Install the BingeWatch Tab Control extension so others can control playback. <a href="https://github.com/secretJod/BingeWatch#link" target="_blank" rel="noopener">How to Install</a></p>
       </div>
     </div>
 
     <div class="pane hidden" data-pane="other">
       <div class="card explain">
-        <div class="explain-icon"><svg class="ic"><use href="#i-cast"/></svg></div>
+        <div class="explain-icon"><svg class="ic"><use href="#i-tv"/></svg></div>
         <h3>Watching on Netflix, Prime Video or another app?</h3>
-        <p>Open the same title and pause at the same point. Tap <b>Start Countdown</b>, then press play in your app when it ends.</p>
+        <p>Open the same title, pause at the same point, tap <b>Start Countdown</b> and press play at GO.</p>
       </div>
       <div class="card controls">
         <button id="cdBtn" class="btn primary big"><svg class="ic"><use href="#i-timer"/></svg>Start Countdown</button>

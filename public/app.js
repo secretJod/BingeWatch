@@ -46,9 +46,8 @@
     var mode = 'movie', suppressUntil = 0, retry = 0, peerPos = {}, unread = 0;
     var localFileId = null, nudging = false;
     var myToken = null, localFile = null;
-    var hosting = null;      // {fileId, file} when this device serves the movie
     var viewing = null;      // {fileId, name, url} when streaming someone else's share
-    var sharedHostName = null, wakeLock = null;
+    var sharedHostName = null;
 
     function serverNow() { return Date.now() + offset; }
     function send(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
@@ -108,14 +107,13 @@
       if (mode !== 'file') return;
       checkFileMatch();
       if (roomState && roomMedia && ((roomMedia.kind === 'file' && roomMedia.id === localFileId) ||
-          (roomMedia.kind === 'shared' && ((viewing && roomMedia.id === viewing.fileId) || (hosting && roomMedia.id === hosting.fileId))))) applyState(roomState);
+          (roomMedia.kind === 'shared' && viewing && roomMedia.id === viewing.fileId))) applyState(roomState);
     });
     $('fileInput').addEventListener('change', function () {
       var f = this.files && this.files[0]; if (!f) return;
-      if (hosting) stopSharing();
       viewing = null; hideShareStatus();
       if (video.src && video.src.indexOf('blob:') === 0) URL.revokeObjectURL(video.src);
-      localFile = f; $('shareFileBtn').classList.remove('hidden');
+      localFile = f;
       video.preload = 'metadata';
       localFileId = f.name.slice(0, 150) + '|' + f.size;
       video.src = URL.createObjectURL(f);
@@ -131,7 +129,7 @@
     });
     function checkFileMatch() {
       var w = $('fileWarn');
-      if (viewing || hosting) { w.classList.add('hidden'); return; }
+      if (viewing) { w.classList.add('hidden'); return; }
       if (!roomMedia || roomMedia.kind !== 'file') { w.classList.add('hidden'); return; }
       if (!localFileId) { w.textContent = 'Room is watching "' + roomMedia.name + '". Choose the same file on this device.'; w.classList.remove('hidden'); return; }
       var msgs = [];
@@ -140,67 +138,9 @@
       if (msgs.length) { w.textContent = msgs.join(' ') + ' Sync may be off.'; w.classList.remove('hidden'); } else w.classList.add('hidden');
     }
 
-    // ---------- Share my movie (v2 relay) ----------
-    function randId(n) { var a = 'abcdefghijkmnpqrstuvwxyz23456789', o = '', r = new Uint8Array(n); (window.crypto || window.msCrypto).getRandomValues(r); for (var i = 0; i < n; i++) o += a[r[i] % a.length]; return o; }
+    // ---------- Viewing a file streamed from another device (v2 relay, protocol 'shared') ----------
     function showShareStatus(msg) { var e = $('shareStatus'); e.textContent = msg; e.classList.remove('hidden'); }
     function hideShareStatus() { $('shareStatus').classList.add('hidden'); $('bufInfo').classList.add('hidden'); }
-    function requestWake() {
-      if (!hosting || !('wakeLock' in navigator) || wakeLock) return;
-      navigator.wakeLock.request('screen').then(function (l) { wakeLock = l; l.addEventListener('release', function () { wakeLock = null; }); }, function () {});
-    }
-    function releaseWake() { if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; } }
-    function announceShare() {
-      if (!hosting) return;
-      var f = hosting.file, d = isFinite(video.duration) ? video.duration : 0;
-      send({ type: 'share-file', fileId: hosting.fileId, name: f.name.slice(0, 200), size: f.size, mime: f.type || 'video/mp4', duration: d });
-      send({ type: 'media', kind: 'shared', id: hosting.fileId, name: f.name.slice(0, 200), duration: d });
-    }
-    function startSharing() {
-      if (!localFile) return toast('Choose a video to stream.');
-      if (!ws || ws.readyState !== 1) return toast('Wait for the room to reconnect.');
-      hosting = { fileId: randId(12), file: localFile };
-      $('shareFileBtn').classList.add('hidden'); $('stopShareBtn').classList.remove('hidden');
-      showShareStatus('Keep this page open while you stream.');
-      checkFileMatch(); requestWake(); announceShare();
-    }
-    function stopSharing() {
-      if (!hosting) return;
-      hosting = null; send({ type: 'unshare-file' }); releaseWake();
-      $('stopShareBtn').classList.add('hidden'); if (localFile) $('shareFileBtn').classList.remove('hidden');
-      hideShareStatus();
-    }
-    // Streaming straight from a phone stalls (double internet hop, original bitrate, mobile tab
-    // throttling). Send the file through Room Stream instead: buffered on the host, adaptive
-    // quality, playback starts while it uploads.
-    $('shareFileBtn').onclick = function () {
-      if (!localFile) return;
-      if (upload) upload.cancelled = true;
-      setMode('movie');
-      startUpload(localFile);
-    };
-    $('stopShareBtn').onclick = stopSharing;
-    var chunkQ = [], chunkActive = 0, CHUNK_CONC = 4;
-    function serveChunk(m) { chunkQ.push(m); pumpChunks(); }
-    function pumpChunks() {
-      while (chunkActive < CHUNK_CONC && chunkQ.length) {
-        chunkActive++;
-        var p = serveChunkNow(chunkQ.shift());
-        (p && p.then ? p : Promise.resolve()).then(done, done);
-      }
-      function done() { chunkActive--; pumpChunks(); }
-    }
-    function serveChunkNow(m) {
-      if (!hosting) return;
-      var f = hosting.file, start = Math.max(0, m.start | 0), end = Math.min(f.size - 1, m.end);
-      var blob = end >= start ? f.slice(start, end + 1) : new Blob([]);
-      var read = blob.arrayBuffer ? blob.arrayBuffer() : new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsArrayBuffer(blob); });
-      return read.then(function (buf) {
-        var out = new Uint8Array(4 + buf.byteLength);
-        new DataView(out.buffer).setUint32(0, m.reqId >>> 0, false);
-        out.set(new Uint8Array(buf), 4);
-        if (ws && ws.readyState === 1) ws.send(out.buffer);
-      }, function () {});
-    }
     function onSharedFile(m) {
       if (!m || !m.fileId) {
         if (viewing) {
@@ -210,9 +150,7 @@
         }
         return;
       }
-      if (hosting && m.fileId === hosting.fileId) return;
       if (!m.url) m.url = '/stream/' + ROOM + '/' + m.fileId;
-      if (hosting) { hosting = null; releaseWake(); $('stopShareBtn').classList.add('hidden'); if (localFile) $('shareFileBtn').classList.remove('hidden'); }
       if (viewing && viewing.fileId === m.fileId && video.src) return;
       if (m.hostName) sharedHostName = m.hostName; else if (m.hostId) sharedHostName = memberName(m.hostId);
       viewing = { fileId: m.fileId, name: m.name, url: m.url };
@@ -272,6 +210,7 @@
     }
     function ytLoad(id) {
       loadYtApi(function () {
+        renderLink();
         if (yt) { if (yt.getVideoData && yt.getVideoData().video_id === id) return; ytLastWall = 0; yt.cueVideoById(id); return; }
         yt = new YT.Player('ytPlayer', {
           videoId: id, playerVars: { playsinline: 1, rel: 0, modestbranding: 1 },
@@ -289,11 +228,6 @@
         });
       });
     }
-    $('ytLoad').onclick = function () {
-      var id = ytId($('ytUrl').value); if (!id) return toast('Enter a valid YouTube link.');
-      send({ type: 'media', kind: 'youtube', id: id, name: 'YouTube ' + id, duration: 0 });
-      ytLoad(id);
-    };
     // YT has no seek event: detect jumps by polling
     setInterval(function () {
       if (mode !== 'youtube' || !ytPlayer.ready()) return;
@@ -415,20 +349,26 @@
       }
     }, 1000);
 
-    // Pick from Mac
-    $('macListBtn').onclick = function () {
+    // From the Mac: the button only shows when the Mac's movies folder has videos.
+    function loadMacList(open) {
+      if (!myToken) return;
       var ul = $('macList');
-      if (!ul.classList.contains('hidden')) { ul.classList.add('hidden'); return; }
       fetch(apiBase() + '/movies', { headers: authHeaders(), cache: 'no-store' }).then(function (r) { if (!r.ok) throw r; return r.json(); }).then(function (j) {
         ul.innerHTML = '';
-        if (!j.movies.length) { var li = document.createElement('li'); li.className = 'hint'; li.textContent = 'No videos found on the Mac.'; ul.appendChild(li); }
+        var none = !j.movies.length;
+        $('macListBtn').classList.toggle('hidden', none); $('macEmpty').classList.toggle('hidden', !none);
+        if (none) ul.classList.add('hidden');
         j.movies.forEach(function (name) {
           var li = document.createElement('li'), b = document.createElement('button'); b.className = 'btn'; b.textContent = name;
           b.onclick = function () { ul.classList.add('hidden'); pickMac(name); };
           li.appendChild(b); ul.appendChild(li);
         });
-        ul.classList.remove('hidden');
-      }).catch(function () { toast('Couldn’t load videos from the Mac. Try again.'); });
+        if (open && !none) ul.classList.remove('hidden');
+      }).catch(function () { if (open) toast('Couldn’t load videos from the Mac. Try again.'); });
+    }
+    $('macListBtn').onclick = function () {
+      var ul = $('macList');
+      if (!ul.classList.contains('hidden')) ul.classList.add('hidden'); else loadMacList(true);
     };
     function pickMac(name) {
       mvStatus('Preparing "' + name + '"…');
@@ -515,7 +455,7 @@
     var tabView = null;        // viewer: {host, pc, g}
     var tabPos = { t: 0, playing: false, rx: 0 }, tabDur = 0, sentDur = 0;
     var extOk = false, extCmd = {}, extTimer = null, rtcSeq = 0, rtcIn = {}, rtcQ = [];
-    if (!canCapture) { $('tabShareBtn').classList.add('hidden'); $('tabNoSupport').classList.remove('hidden'); }
+    if (!canCapture) $('tabHostBox').classList.add('hidden');   // phones: no getDisplayMedia
     function tabStatus(t) { $('tabStatus').textContent = t || ''; }
     // Signalling goes through the WebSocket. SDP can exceed the server's JSON limit, so payloads are split
     // into pieces; sends are paced to stay under the server's message rate limit.
@@ -561,10 +501,11 @@
         if (!stream.getAudioTracks().length) { toast('No sound is being shared. Stop, share again and switch on "Share tab audio".', 8000); tabStatus('⚠ No sound: stop and share again with "Share tab audio" on.'); }
         tv.srcObject = stream; tv.muted = true; tv.play().catch(function () {});
         $('tabShareBtn').classList.add('hidden'); $('tabStopBtn').classList.remove('hidden'); $('tabViewer').classList.add('hidden');
+        $('siteUrl').value = '';
         tabStatus('Sharing your tab. The Mac stays silent. Keep this Mac awake with the lid open (tip: run caffeinate -d in Terminal).');
         if (!stream.getAudioTracks().length) tabStatus('⚠ No sound is being shared: stop, share again and switch on "Share tab audio".');
         if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (l) { tabLock = l; }, function () {});
-        if (mode !== 'tab') setMode('tab');
+        if (mode !== 'tab') setMode('tab'); else renderLink();
         announceTab();
         clearTimeout(extTimer);
         extTimer = setTimeout(function () { if (tabStream && !extOk) $('tabExtNote').classList.remove('hidden'); }, 2000);
@@ -613,7 +554,7 @@
       $('tabStopBtn').classList.add('hidden'); if (canCapture) $('tabShareBtn').classList.remove('hidden');
       if (tabLock) { tabLock.release().catch(function () {}); tabLock = null; }
       tabFill(false); $('tabFillBtn').classList.add('hidden');
-      tabStatus('Tab sharing stopped.');
+      tabStatus('Tab sharing stopped.'); renderLink();
     }
     $('tabShareBtn').onclick = startTab;
     $('tabStopBtn').onclick = function () { stopTab(); };
@@ -685,15 +626,22 @@
       $('siteSyncState').textContent = !extOk ? '' : fresh ? '✓ Your movie tab is in sync.' : 'Start the movie in its tab once so the extension finds it.';
     }
     function onSiteMedia(m) {
-      if (mode !== 'tab') setMode('tab');
+      setMode('tab');
       $('siteUrl').value = m.url;
       tabPos = { t: 0, playing: false, rx: 0 }; tabDur = 0;
       renderSite();
       if (extOk) tabApplyState(roomState);
     }
-    $('siteSyncBtn').onclick = function () {
-      var u = $('siteUrl').value.trim();
-      if (!/^https?:\/\//i.test(u) || u.length > 2000) return toast('Paste the full link of the movie page (https://…).');
+    // One link box: a YouTube link plays in the YouTube player, any other page syncs through the extension.
+    $('linkForm').onsubmit = function (e) {
+      e.preventDefault();
+      var u = $('siteUrl').value.trim(), id = ytId(u);
+      if (id) {
+        if (tabStream) stopTab();
+        send({ type: 'media', kind: 'youtube', id: id, name: 'YouTube ' + id, duration: 0 });
+        chosen = true; if (mode !== 'youtube') setMode('youtube'); ytLoad(id); return;
+      }
+      if (!/^https?:\/\//i.test(u) || u.length > 2000) return toast('Paste a full link (https://…).');
       if (tabStream) stopTab();
       send({ type: 'media', kind: 'site', url: u });
     };
@@ -736,14 +684,15 @@
       if (m.id === (me && me.id)) return;
       if (tabStream) stopTab(true);
       $('tabViewer').classList.remove('hidden');
+      $('siteUrl').value = '';
       tabStatus('Connecting to ' + memberName(m.from) + "'s tab…");
-      if (mode !== 'tab') setMode('tab');
+      setMode('tab');
       // Ask for an offer if none arrives (e.g. we joined late or reconnected).
       setTimeout(function () { if (roomMedia && roomMedia.kind === 'tab' && roomMedia.id === m.id && (!tabView || tabView.host !== m.id)) sendRtc(m.id, { want: 1 }); }, 3000);
     }
     function endTabView(msg) {
       if (!tabView && $('tabViewer').classList.contains('hidden')) return;
-      closeView(); $('tabViewer').classList.add('hidden'); tabDur = 0; tabStatus(msg || '');
+      closeView(); $('tabViewer').classList.add('hidden'); tabDur = 0; tabStatus(msg || ''); renderLink();
     }
     function tabNow() {
       if (peerPos[roomMedia && roomMedia.id] && Date.now() - peerPos[roomMedia.id].rx < 4000) {
@@ -763,7 +712,7 @@
     $('tabBack').onclick = function () { tabControl('seek', tabNow() - 10); };
     $('tabFwd').onclick = function () { tabControl('seek', tabDur ? Math.min(tabDur, tabNow() + 10) : tabNow() + 10); };
     $('tabSeek').addEventListener('change', function () { tabControl('seek', Number(this.value)); });
-    $('tabUnmute').onclick = function () { tv.muted = !tv.muted; tv.volume = 1; tv.play().catch(function () {}); this.textContent = tv.muted ? 'Tap to unmute' : 'Mute'; soundHint(); };
+    $('tabUnmute').onclick = function () { tv.muted = !tv.muted; tv.volume = 1; tv.play().catch(function () {}); this.textContent = tv.muted ? 'Unmute' : 'Mute'; soundHint(); };
     // Live video starts muted on phones; say so on the picture, and say when the Mac sends no sound at all.
     function soundHint() {
       var h = $('tabSoundHint'), s = tv.srcObject, viewer = roomMedia && roomMedia.kind === 'tab' && !tabStream && s;
@@ -807,19 +756,49 @@
     }
     setInterval(renderTabBar, 1000);
 
-    // ---------- Tabs ----------
+    // ---------- Sections ----------
+    // Player modes: movie (HLS) and file (own copy) live in "Video File"; youtube and tab (shared tab or
+    // site sync) live in "Link"; other is "Other App". Until someone picks something, show the chooser.
+    var SECTION = { movie: 'video', file: 'video', youtube: 'link', tab: 'link', other: 'other' };
+    var chosen = false;
+    function renderSections() {
+      var empty = !roomMedia && !chosen, sec = empty ? 'empty' : SECTION[mode];
+      document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.section === sec); });
+      document.querySelectorAll('.pane').forEach(function (p) { p.classList.toggle('hidden', p.dataset.pane !== sec); });
+      $('movieBox').classList.toggle('hidden', mode !== 'movie'); $('streamCtl').classList.toggle('hidden', mode !== 'movie');
+      $('fileBox').classList.toggle('hidden', mode !== 'file'); $('fileCtl').classList.toggle('hidden', mode !== 'file');
+      renderLink();
+      var w = $('waitingFor'), first = members[0];
+      w.classList.toggle('hidden', !empty || !first || !me || first.id === me.id);
+      if (first) w.textContent = 'Waiting for ' + first.name + ' to pick something…';
+    }
+    function renderLink() {
+      $('ytBox').classList.toggle('hidden', mode !== 'youtube');
+      $('tabBox').classList.toggle('hidden', mode !== 'tab' || !(tabStream || (roomMedia && roomMedia.kind === 'tab')));
+    }
+    function openSection(sec) {
+      chosen = true;
+      var k = roomMedia && roomMedia.kind;
+      if (sec === 'video') setMode(k === 'file' || k === 'shared' ? 'file' : 'movie');
+      else if (sec === 'link') setMode(k === 'youtube' ? 'youtube' : 'tab');
+      else setMode('other');
+      if (sec === 'video') loadMacList(false);
+      if (sec === 'link' && !roomMedia) $('siteUrl').focus();
+    }
     function setMode(m) {
-      if (mode === m) return;
+      if (mode === m) return renderSections();
       if (mode === 'file' && !video.paused) { suppress(300); video.pause(); }
       if (mode === 'youtube' && ytPlayer.ready() && ytPlayer.playing()) { suppress(300); yt.pauseVideo(); }
       if (mode === 'movie' && !hv.paused) { suppress(300); hv.pause(); }
       mode = m;
-      document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.mode === m); });
-      document.querySelectorAll('.pane').forEach(function (p) { p.classList.toggle('hidden', p.dataset.pane !== m); });
+      renderSections();
       if (m === 'youtube' && roomMedia && roomMedia.kind === 'youtube') ytLoad(roomMedia.id);
       if (roomState) applyState(roomState);
     }
-    document.querySelectorAll('.tab').forEach(function (b) { b.onclick = function () { setMode(b.dataset.mode); }; });
+    document.querySelectorAll('.tab').forEach(function (b) { b.onclick = function () { openSection(b.dataset.section); }; });
+    document.querySelectorAll('.pick-btn').forEach(function (b) { b.onclick = function () { openSection(b.dataset.go); }; });
+    $('fileModeBtn').onclick = function () { chosen = true; setMode('file'); checkFileMatch(); };
+    $('streamModeBtn').onclick = function () { setMode('movie'); };
 
     // ---------- Heartbeat / drift ----------
     setInterval(function () {
@@ -970,14 +949,15 @@
       if (wasTab && (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== m.id)) endTabView('The tab share has ended.');
       if (tabStream && (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== me.id)) stopTab(true);
       renderSite();
-      if (!roomMedia) return;
+      if (!roomMedia) return renderSections();
       if (m.kind === 'tab') { if (hlsId) { destroyHls(); mvStatus(''); } return onTabMedia(m); }
       if (m.kind === 'site') { if (hlsId) { destroyHls(); mvStatus(''); } return onSiteMedia(m); }
       if (m.kind !== 'hls' && hlsId) { destroyHls(); mvStatus(''); }
-      if (m.kind === 'youtube') { $('ytUrl').value = 'https://youtu.be/' + m.id; if (mode !== 'youtube') setMode('youtube'); else ytLoad(m.id); }
+      if (m.kind === 'youtube') { $('siteUrl').value = 'https://youtu.be/' + m.id; if (mode !== 'youtube') setMode('youtube'); else ytLoad(m.id); }
       else if (m.kind === 'file') { if (mode !== 'file') setMode('file'); checkFileMatch(); }
       else if (m.kind === 'hls') { if (mode !== 'movie') setMode('movie'); loadHls(m); }
       else if (m.kind === 'shared') { if (m.from && (!me || m.from !== me.id)) sharedHostName = memberName(m.from); if (mode !== 'file') setMode('file'); }
+      renderSections();
     }
 
     // ---------- Clock sync ----------
@@ -1013,16 +993,15 @@
             if (m.state) roomState = m.state;   // before media so HLS late-join starts at the room position
             if (m.media) onMedia(m.media);
             if (m.state) applyState(roomState);
-            if (hosting) announceShare();
-            else if (m.shared && m.shared.fileId) onSharedFile(m.shared);
+            if (m.shared && m.shared.fileId) onSharedFile(m.shared);
             else if (viewing) onSharedFile({ fileId: null });
             if (tabStream) announceTab();
-            renderMembers(); break;
+            renderMembers(); renderSections(); loadMacList(false); break;
           case 'pong': onPong(m); break;
           case 'presence':
             var old = members.map(function (x) { return x.id; }); members = m.members || [];
             members.forEach(function (x) { if (old.indexOf(x.id) < 0 && me && x.id !== me.id) addChat(x.name + ' joined', true); });
-            renderMembers(); syncTabPeers(); break;
+            renderMembers(); syncTabPeers(); renderSections(); break;
           case 'rtc': onRtc(m); break;
           case 'media':
             var who = memberName(m.from);
@@ -1041,7 +1020,6 @@
           case 'countdown': runCountdown(m.startAt); break;
           case 'peer-position': peerPos[m.from] = { t: m.t, playing: m.playing, rx: Date.now() }; break;
           case 'shared-file': onSharedFile(m); break;
-          case 'chunk-req': serveChunk(m); break;
           case 'session-ended': wipeSession('Session ended. Room data was cleared.'); break;
           case 'error': toast(m.message || 'Error'); break;
         }
@@ -1063,8 +1041,7 @@
       try { destroyHls(); } catch (e) {}
       try { if (upload) { upload.cancelled = true; (upload.xhrs || []).forEach(function (x) { try { x.abort(); } catch (e) {} }); } upload = null; } catch (e) {}
       try { stopTab(true); closeView(); } catch (e) {}
-      hosting = null; viewing = null; localFile = null; localFileId = null; chunkQ = [];
-      releaseWake();
+      viewing = null; localFile = null; localFileId = null;
     }
     function wipeSession(msg) {
       if (ended) return; ended = true;
@@ -1116,9 +1093,10 @@
     window.addEventListener('pageshow', function (e) { if (e.persisted && !ended) location.reload(); });
     function memberName(id) { for (var i = 0; i < members.length; i++) if (members[i].id === id) return members[i].name; return 'Someone'; }
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible') { requestWake(); if (!ws || ws.readyState > 1) connect(); else ping(); }
+      if (document.visibilityState === 'visible') { if (!ws || ws.readyState > 1) connect(); else ping(); }
     });
     updCine();
+    renderSections();
     connect();
   }
 })();
