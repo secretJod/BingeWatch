@@ -85,6 +85,8 @@ async function joinRoom(p, code) {
   const ok = await until(() => p.page.evaluate(() => document.getElementById('connStatus')?.textContent === 'Connected' && window.__rx.some((m) => m.type === 'welcome')), 60000);
   return ok ? Date.now() - t0 : null;
 }
+// Empty rooms show only the big cards (task 025); tabs appear after a choice.
+const openSection = (p, sec) => p.page.click(`.tab[data-section="${sec}"]:visible, .pick-btn[data-go="${sec}"]:visible`);
 const newRoom = async () => (await (await fetch(BASE + '/api/rooms', { method: 'POST' })).json()).room;
 const shot = (p, tag) => p.page.screenshot({ path: path.join(OUT, `${tag}-${p.name}.png`) }).catch(() => {});
 const vstate = (p) => p.page.evaluate(() => {
@@ -128,7 +130,7 @@ async function setupMovie(prof) {
   const B = await person('B', 'PhoneB', prof || PROFILES.wifi);
   const join = { host: await joinRoom(H, code), A: await joinRoom(A, code), B: await joinRoom(B, code) };
   log('joined', join);
-  await H.page.click('.tab[data-section="video"]');
+  await openSection(H, 'video');
   await H.page.click('#macListBtn');
   const t0 = Date.now();
   await H.page.click(`#macList button:has-text("${MOVIE}")`);
@@ -234,6 +236,16 @@ async function scenarioMovie(tag, prof, opts = {}) {
     r.wipeAfterEnd = { ms: gone ? Date.now() - t1 : null, phoneA: await A.page.evaluate(() => ({ status: document.getElementById('movieStatus').textContent, hasMedia: !!document.getElementById('hlsVideo').src })), lastChat: await A.page.evaluate(() => window.__rx.filter((m) => m.type === 'media').map((m) => m.kind).join(',')) };
     await shot(A, `${tag}-afterwipe`); await shot(B, `${tag}-afterwipe`);
   }
+  // Bug 5 capture (task 025): what each phone sent (control/chat), errors received, socket closes.
+  const t0c = start;
+  r.capture = {};
+  for (const p of [A, B]) r.capture[p.name] = await p.page.evaluate((t0) => ({
+    controls: window.__tx.filter((m) => m.type === 'control').map((m) => `${((m.__at - t0) / 1000).toFixed(1)}s ${m.action}@${(+m.t).toFixed(1)}`),
+    chats: window.__tx.filter((m) => m.type === 'chat').map((m) => `${((m.__at - t0) / 1000).toFixed(1)}s ${m.text}`),
+    statesIn: window.__rx.filter((m) => m.type === 'state').map((m) => `${((m.__at - t0) / 1000).toFixed(1)}s ${m.playing ? 'play' : 'pause'}@${(+m.t).toFixed(1)}`),
+    errors: window.__rx.filter((m) => m.type === 'error').map((m) => m.message),
+    ws: window.__wsLog }), t0c);
+  log(tag, 'capture', JSON.stringify(r.capture));
   // End the session so the server deletes the room (an emptied room with media crashes it 5 min later, bug 1).
   await endSession(H);
   for (const p of [H, A, B, late]) if (p) await p.ctx.close();
@@ -245,7 +257,7 @@ async function scenarioUpload() {
   const H = await person('host', 'Host'); const A = await person('A', 'PhoneA', PROFILES.far4g); const B = await person('B', 'PhoneB', PROFILES.wifi);
   for (const p of [H, A, B]) await joinRoom(p, code);
   const r = {}; const file = path.join(OUT, 'movies', process.env.UPLOAD || MOVIE); const size = fs.statSync(file).size;
-  await A.page.click('.tab[data-section="video"]');
+  await openSection(A, 'video');
   const t0 = Date.now();
   await A.page.setInputFiles('#uploadInput', file);
   const first = {};
@@ -289,7 +301,7 @@ async function scenarioTab() {
   const H = await person('host', 'Host'); const A = await person('A', 'PhoneA', PROFILES.far4g); const B = await person('B', 'PhoneB', PROFILES.wifi);
   for (const p of [H, A, B]) await joinRoom(p, code);
   const r = {};
-  await H.page.click('.tab[data-section="link"]');
+  await openSection(H, 'link');
   const t0 = Date.now(); await H.page.click('#tabShareBtn');
   const ff = {};
   await Promise.all([A, B].map(async (p) => { const ok = await until(() => p.page.evaluate(() => { const v = document.getElementById('tabVideo'); return v.srcObject && v.videoWidth > 0 && v.currentTime > 0; }), 60000, 50); ff[p.name] = ok ? Date.now() - t0 : null; }));
@@ -342,7 +354,7 @@ async function scenarioTabReconnect() {
   const code = await newRoom();
   const H = await person('host', 'Host'); const A = await person('A', 'PhoneA', PROFILES.far4g); const B = await person('B', 'PhoneB', PROFILES.wifi);
   for (const p of [H, A, B]) await joinRoom(p, code);
-  await H.page.click('.tab[data-section="link"]');
+  await openSection(H, 'link');
   await H.page.click('#tabShareBtn');
   const frame = (p) => p.page.evaluate(() => { const v = document.getElementById('tabVideo'); return !!(v.srcObject && v.videoWidth > 0 && v.srcObject.getVideoTracks().some((t) => t.readyState === 'live')); });
   const fresh = (p, t) => p.page.evaluate((t) => { const v = document.getElementById('tabVideo'); return !!(v.srcObject && v.videoWidth > 0 && window.__lastTrackAt > t); }, t);
@@ -386,7 +398,7 @@ async function scenarioMisc(prof) {
   const cd = [];
   for (let i = 0; i < 5; i++) {
     for (const p of [A, B]) await p.page.evaluate(() => { window.__go = null; });
-    await H.page.click('.tab[data-section="other"]').catch(() => {});
+    await openSection(H, 'other').catch(() => {});
     await H.page.click('#cdBtn');
     await sleep(6000);
     const startAt = await A.page.evaluate(() => [...window.__rx].reverse().find((m) => m.type === 'countdown')?.startAt);
@@ -416,7 +428,7 @@ async function scenarioMisc(prof) {
   const ytOk = await fetch('https://www.youtube.com/iframe_api').then((x) => x.ok, () => false);
   r.youtube = { reachable: ytOk };
   if (ytOk) {
-    await H.page.click('.tab[data-section="link"]');
+    await openSection(H, 'link');
     await H.page.fill('#siteUrl', 'https://www.youtube.com/watch?v=aqz-KE-bpKQ');
     const y0 = Date.now(); await H.page.click('#linkBtn');
     for (const p of [A, B]) r.youtube[p.name + '_iframe_ms'] = (await until(() => p.page.evaluate(() => !!document.querySelector('#ytBox iframe') && !document.getElementById('ytBox').classList.contains('hidden')), 30000)) ? Date.now() - y0 : null;
@@ -430,7 +442,7 @@ async function scenarioMisc(prof) {
     await shot(A, 'misc-youtube-play'); await shot(B, 'misc-youtube-play');
   }
   // Watch Together on a site (phones have no extension).
-  await H.page.click('.tab[data-section="link"]');
+  await openSection(H, 'link');
   const site = (await import('node:http')).createServer((q, res) => { res.setHeader('content-type', 'text/html'); res.end('<!doctype html><title>Field test movie</title><video src="/x.mp4" controls></video>'); }).listen(0);
   await new Promise((ok) => site.once('listening', ok));
   await H.page.fill('#siteUrl', `http://127.0.0.1:${site.address().port}/movie.html`);

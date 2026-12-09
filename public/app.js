@@ -1095,7 +1095,15 @@
     }
 
     // ---------- Clock sync ----------
-    function ping() { send({ type: 'ping', c: Date.now() }); }
+    // Bug 5: a half-open socket (network gone, no close event) silently swallowed controls such as the
+    // buffering auto-pause. Any message from the server proves liveness; 10 s of silence after a ping = dead.
+    var lastRx = Date.now(), pingSentAt = 0;
+    function ping() { if (ws && ws.readyState === 1 && !pingSentAt) pingSentAt = Date.now(); send({ type: 'ping', c: Date.now() }); }
+    setInterval(function () {
+      if (!ws || ws.readyState !== 1 || ended) return;
+      if (Date.now() - lastRx > 8000) ping();
+      if (pingSentAt && lastRx < pingSentAt && Date.now() - pingSentAt > 10000) { pingSentAt = 0; var w = ws; try { w.close(4000, 'no pong'); } catch (e) {} if (w.onclose) w.onclose.call(w); }
+    }, 2000);
     function onPong(m) {
       var now = Date.now(), rtt = now - m.c;
       if (rtt <= bestRtt * 1.5 || rtt < 60) { if (rtt < bestRtt) bestRtt = rtt; offset = m.s + rtt / 2 - now; }
@@ -1113,11 +1121,12 @@
       connTimer = setTimeout(function () { if (ws && ws.readyState === 0) { var w = ws; try { w.close(); } catch (e) {} if (w.onclose) w.onclose.call(w); } }, CONNECT_TIMEOUT);
       ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws');
       ws.onopen = function () {
-        clearTimeout(connTimer); retry = 0; st.textContent = 'Connected'; st.className = 'conn on';
+        clearTimeout(connTimer); retry = 0; lastRx = Date.now(); pingSentAt = 0; st.textContent = 'Connected'; st.className = 'conn on';
         send({ type: 'join', room: ROOM, name: myName });
         bestRtt = Infinity; for (var i = 0; i < 5; i++) setTimeout(ping, i * 150);
       };
       ws.onmessage = function (ev) {
+        lastRx = Date.now(); pingSentAt = 0;
         if (typeof ev.data !== 'string') return;
         var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
         switch (m.type) {
