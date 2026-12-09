@@ -13,6 +13,6 @@ ws.send(JSON.stringify({ type: 'join', room, name: 'X' })); await sleep(300);
 ws.send(JSON.stringify({ type: 'media', kind: 'youtube', id: 'aqz-KE-bpKQ', name: 'yt', duration: 0 })); await sleep(300);
 ws.close(); const t0 = Date.now();
 console.log('left room with media at', new Date().toISOString());
-const code = await new Promise((r) => { srv.on('exit', (c) => r(c)); setTimeout(() => r('alive'), 6 * 60 * 1000); });
-console.log(code === 'alive' ? 'server still alive after 6 min (no crash)' : `server EXITED code=${code} after ${Math.round((Date.now() - t0) / 1000)} s`);
+const code = await new Promise((r) => { srv.on('exit', (c) => r(c)); setTimeout(() => r('alive'), Number(process.env.REPRO_WAIT_MS) || 6 * 60 * 1000); });
+console.log(code === 'alive' ? 'server still alive after the wait (no crash)' : `server EXITED code=${code} after ${Math.round((Date.now() - t0) / 1000)} s`);
 srv.kill();

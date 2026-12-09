@@ -10,7 +10,7 @@ const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ23456789';
 const roomCode = /^[A-Z2-9]{6}$/;
 const publicDir = path.resolve(__dirname, '../public');
 const roomLifetime = 10 * 60 * 1000;
-const emptyMovieGrace = 5 * 60 * 1000;
+const defaultEmptyMovieGrace = Number(process.env.BW_EMPTY_GRACE_MS) || 5 * 60 * 1000;
 const maxChunk = 1024 * 1024;
 const maxCache = 128 * maxChunk;
 const maxInFlight = 4;
@@ -61,7 +61,7 @@ function streamRange(header, size) {
   return { start: first, end: Math.min(last, size - 1, first + maxChunk - 1) };
 }
 
-function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBehind, hardwareEncoding } = {}) {
+function createAppServer({ heartbeatInterval = 30_000, emptyMovieGrace = defaultEmptyMovieGrace, cleanupInterval, windowBehind, hardwareEncoding } = {}) {
   const app = express();
   const server = createServer(app);
   const sockets = new WebSocketServer({
@@ -344,6 +344,7 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
   server.on('close', () => clearInterval(finishTimer));
 
   function deleteRoom(room) {
+    if (!room) return;
     clearTimeout(room.expiry);
     rooms.delete(room.code);
     endShare(room);
@@ -381,8 +382,11 @@ function createAppServer({ heartbeatInterval = 30_000, cleanupInterval, windowBe
       // Phones drop the socket while picking a large file or when the screen locks, so wait
       // before wiping a room with a movie; rejoining within the grace period cancels it.
       else if (room.movieEnded || room.media) {
-        room.expiry = setTimeout(() => deleteRoom(room), emptyMovieGrace);
-        room.expiry.unref();
+        const emptied = room;
+        emptied.expiry = setTimeout(() => {
+          if (rooms.get(emptied.code) === emptied && !emptied.members.size) deleteRoom(emptied);
+        }, emptyMovieGrace);
+        emptied.expiry.unref();
       }
       else expireWhenEmpty(room);
       room = undefined;

@@ -605,3 +605,25 @@ test('site media: validates the url, resets state and reaches late joiners', { t
   assert.equal(welcome.state.playing, false);
   assert.equal(welcome.state.t, 0);
 });
+
+test('an emptied room with media is wiped after the grace period without crashing', { timeout: 5000 }, async (t) => {
+  const { connect, base } = await startServer(t, { emptyMovieGrace: 150 });
+  for (const [room, rejoinAfter, kept] of [['GRACE2', 400, false], ['GRACE3', 50, true]]) {
+    const a = connect();
+    await a.ready;
+    a.send({ type: 'join', room, name: 'A' });
+    await a.receive('welcome');
+    a.send({ type: 'media', kind: 'youtube', id: 'aqz-KE-bpKQ', name: 'yt', duration: 0 });
+    await delay(100);
+    a.socket.close();
+    await once(a.socket, 'close');
+    await delay(rejoinAfter);
+    const b = connect();
+    await b.ready;
+    b.send({ type: 'join', room, name: 'B' });
+    const welcome = await b.receive('welcome');
+    assert.equal(Boolean(welcome.media), kept, room);
+    if (kept) { b.socket.close(); await once(b.socket, 'close'); await delay(400); }
+  }
+  assert.equal((await fetch(`${base}/api/rooms`, { method: 'POST' })).status, 200);
+});
