@@ -3,7 +3,7 @@
 // talk to a running BingeWatch server, ideally through the public trycloudflare URL.
 //   PW_DIR=<dir with node_modules/playwright> BW_URL=https://x.trycloudflare.com BW_IP=104.16.x.x \
 //   BW_PID=<server pid> OUT=.agents/scratch/024 node scripts/field/field.mjs <scenario...>
-// Scenarios: join movie movie-bad upload tab countdown chat youtube site end
+// Scenarios: join movie movie-bad upload tab countdown chat youtube site end seekfar tab-reconnect
 import { createRequire } from 'node:module';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -39,7 +39,7 @@ function instrument() {
     const ws = new W(...a); window.__ws = ws; window.__wsLog = window.__wsLog || []; const t0 = Date.now();
     ws.addEventListener('open', () => window.__wsLog.push({ ev: 'open', ms: Date.now() - t0, at: Date.now() }));
     ws.addEventListener('close', (e) => window.__wsLog.push({ ev: 'close', code: e.code, reason: e.reason, ms: Date.now() - t0, at: Date.now() }));
-    ws.addEventListener('message', (e) => { if (typeof e.data === 'string') { try { const m = JSON.parse(e.data); m.__at = Date.now(); window.__rx.push(m); if (window.__rx.length > 3000) window.__rx.splice(0, 1000); } catch {} } });
+    ws.addEventListener('message', (e) => { if (window.__dropRtcUntil > Date.now() && typeof e.data === 'string' && e.data.includes('"type":"rtc"')) { e.stopImmediatePropagation(); return; } if (typeof e.data === 'string') { try { const m = JSON.parse(e.data); m.__at = Date.now(); window.__rx.push(m); if (window.__rx.length > 3000) window.__rx.splice(0, 1000); } catch {} } });
     const s = ws.send.bind(ws); ws.send = (d) => { try { const m = JSON.parse(d); m.__at = Date.now(); window.__tx.push(m); if (window.__tx.length > 3000) window.__tx.splice(0, 1000); } catch {} return s(d); };
     return ws;
   };
@@ -337,6 +337,36 @@ async function scenarioTab() {
   return r;
 }
 
+async function scenarioTabReconnect() {
+  // Bug 4 check (task 025): every WebSocket drops at once (as with a tunnel reset); do viewers get frames again?
+  const code = await newRoom();
+  const H = await person('host', 'Host'); const A = await person('A', 'PhoneA', PROFILES.far4g); const B = await person('B', 'PhoneB', PROFILES.wifi);
+  for (const p of [H, A, B]) await joinRoom(p, code);
+  await H.page.click('.tab[data-section="link"]');
+  await H.page.click('#tabShareBtn');
+  const frame = (p) => p.page.evaluate(() => { const v = document.getElementById('tabVideo'); return !!(v.srcObject && v.videoWidth > 0 && v.srcObject.getVideoTracks().some((t) => t.readyState === 'live')); });
+  const fresh = (p, t) => p.page.evaluate((t) => { const v = document.getElementById('tabVideo'); return !!(v.srcObject && v.videoWidth > 0 && window.__lastTrackAt > t); }, t);
+  for (const p of [A, B]) await p.page.evaluate(() => { const P = window.RTCPeerConnection; window.RTCPeerConnection = function (...a) { const pc = new P(...a); pc.addEventListener('track', () => { window.__lastTrackAt = Date.now(); }); return pc; }; window.RTCPeerConnection.prototype = P.prototype; });
+  const runs = [];
+  const first = await until(() => Promise.all([A, B].map(frame)).then((x) => x.every(Boolean)), 60000);
+  runs.push({ initialFrames: !!first });
+  for (const order of [['H', 'A', 'B'], ['A', 'B', 'H'], ['B', 'H', 'A'], ['H', 'A', 'B', 'lossy']]) {
+    const who = { H, A, B }; const t0 = Date.now();
+    // lossy: both phones lose every rtc message for 6 s after the drop (signalling lost in a tunnel reset)
+    if (order[3] === 'lossy') for (const p of [A, B]) await p.page.evaluate(() => { window.__dropRtcUntil = Date.now() + 6000; });
+    for (const k of order.slice(0, 3)) await who[k].page.evaluate(() => window.__ws.close());
+    const rec = {};
+    await Promise.all([A, B].map(async (p) => { const ok = await until(() => fresh(p, t0), 60000, 100); rec[p.name] = ok ? Date.now() - t0 : null; }));
+    const st = {}; for (const p of [A, B]) st[p.name] = await p.page.evaluate(() => document.getElementById('tabStatus').textContent);
+    runs.push({ dropOrder: order.join(' '), frameAgain_ms: rec, status: st }); log('tab-reconnect', JSON.stringify(runs.at(-1)));
+    await sleep(3000);
+  }
+  for (const p of [A, B]) await shot(p, 'tab-reconnect');
+  await endSession(H);
+  for (const p of [H, A, B]) await p.ctx.close();
+  return { runs };
+}
+
 async function scenarioMisc(prof) {
   // join timing, countdown accuracy, chat/reaction round trips, YouTube, site, end session.
   const code = await newRoom();
@@ -456,6 +486,7 @@ try {
       else if (s === 'upload') results.upload = await scenarioUpload();
       else if (s === 'tab') results.tab = await scenarioTab();
       else if (s === 'seekfar') results.seekfar = await scenarioSeekFar();
+      else if (s === 'tab-reconnect') results.tabReconnect = await scenarioTabReconnect();
     } catch (e) { results[s + '_error'] = String(e.stack || e); log('ERROR', s, e.stack); }
     save();
   }

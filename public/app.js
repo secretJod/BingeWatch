@@ -501,7 +501,19 @@
       var str = JSON.stringify(obj), id = ++rtcSeq, n = Math.ceil(str.length / 1500) || 1;
       for (var i = 0; i < n; i++) rtcQ.push({ type: 'rtc', to: to, data: { id: id, i: i, n: n, s: str.slice(i * 1500, (i + 1) * 1500) } });
     }
-    setInterval(function () { for (var k = 0; k < 2 && rtcQ.length; k++) send(rtcQ.shift()); }, 200);
+    // Only dequeue while the socket is open: signalling sent into a reconnect gap used to vanish.
+    setInterval(function () { for (var k = 0; k < 2 && rtcQ.length && ws && ws.readyState === 1; k++) send(rtcQ.shift()); }, 200);
+    // Bug 4: after a reconnect every member has a new id. Drop signalling for the old ids and renegotiate.
+    function resetTabSignalling() { rtcQ.length = 0; rtcIn = {}; tabWantAt = 0; }
+    var tabWantAt = 0;
+    function wantTab(force) {
+      if (!roomMedia || roomMedia.kind !== 'tab' || tabStream || (me && roomMedia.id === me.id)) return;
+      var live = tabView && tabView.host === roomMedia.id && ['failed', 'closed', 'disconnected'].indexOf(tabView.pc.connectionState) < 0 &&
+        (tabView.pc.connectionState === 'connected' || Date.now() - tabView.at < 10000);
+      if (live || (!force && Date.now() - tabWantAt < 5000)) return;
+      tabWantAt = Date.now(); sendRtc(roomMedia.id, { want: 1 });
+    }
+    setInterval(function () { if (ws && ws.readyState === 1) wantTab(false); }, 2500);
     function onRtc(m) {
       var d = m.data; if (!d || typeof d.s !== 'string') return;
       var key = m.from + ':' + d.id, buf = rtcIn[key] = rtcIn[key] || [];
@@ -697,7 +709,7 @@
       if (d.dur) { tabDur = d.dur; return; }
       if (d.sdp && d.sdp.type === 'offer') {
         closeView();
-        var pc = new RTCPeerConnection({ iceServers: ICE }), v = tabView = { host: from, pc: pc, g: d.g };
+        var pc = new RTCPeerConnection({ iceServers: ICE }), v = tabView = { host: from, pc: pc, g: d.g, at: Date.now() };
         batchIce(pc, from, d.g);
         pc.ontrack = function (e) { if (tabView === v) { tv.srcObject = e.streams[0] || new MediaStream([e.track]); tv.play().catch(function () {}); setTimeout(soundHint, 300); } };
         pc.onconnectionstatechange = function () {
@@ -725,8 +737,9 @@
       $('siteUrl').value = '';
       tabStatus('Connecting to ' + memberName(m.from) + "'s tab…");
       setMode('tab');
-      // Ask for an offer if none arrives (e.g. we joined late or reconnected).
-      setTimeout(function () { if (roomMedia && roomMedia.kind === 'tab' && roomMedia.id === m.id && (!tabView || tabView.host !== m.id)) sendRtc(m.id, { want: 1 }); }, 3000);
+      // Ask for an offer if none arrives (e.g. we joined late or reconnected); the 2.5 s loop keeps asking.
+      if (tabView && tabView.host !== m.id) closeView();
+      tabWantAt = Date.now() - 3000;
     }
     function endTabView(msg) {
       if (!tabView && $('tabViewer').classList.contains('hidden')) return;
@@ -1028,6 +1041,8 @@
         var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
         switch (m.type) {
           case 'welcome':
+            resetTabSignalling();
+            if (tabView) closeView();
             me = m.you; members = m.members || [];
             myToken = m.token || (m.you && m.you.token) || myToken;
             if (m.serverNow && bestRtt === Infinity) offset = m.serverNow - Date.now();
