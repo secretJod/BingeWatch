@@ -64,6 +64,7 @@
       play: function () { var p = video.play(); if (p && p.catch) p.catch(function () { toast('Tap play to join playback.'); }); },
       pause: function () { video.pause(); },
       seek: function (t) { video.currentTime = t; },
+      seeking: function () { return video.seeking; },
       rate: function (r) { if (r == null) return video.playbackRate; video.playbackRate = r; },
       duration: function () { return video.duration; }
     };
@@ -89,20 +90,36 @@
       if (st.playing && !p.playing()) { suppress(400); p.play(); }
       if (!st.playing && p.playing()) { suppress(400); p.pause(); }
     }
-    function sendControl(action) {
-      var p = player(); if (!p || !p.ready() || suppressed()) return;
+    function sendControl(action, force) {
+      var p = player(); if (!p || !p.ready() || (!force && suppressed())) return;
       var r = nudging ? (roomState && roomState.rate) || 1 : p.rate();
       var t = p.time();
       send({ type: 'control', action: action, t: t, rate: r });
       // optimistic local state so drift logic does not fight the user before server echo
       roomState = { playing: action === 'play' ? true : action === 'pause' ? false : p.playing(), t: t, rate: r, at: serverNow() };
+      if (action === 'seek') userSeekAt = Date.now();
+    }
+    // Bug 2: announce a user seek as soon as it starts (on `seeking`), not on `seeked` — loading an
+    // unbuffered point can outlast a drift tick, which used to snap the player back before `seeked`.
+    var seekTimer = null, userSeekAt = 0;
+    function onUserSeeking() {
+      if (suppressed()) return;
+      // hls.js gap-skips and the late-join start position land near the room time; only real jumps count.
+      var p = player(); if (p && p.ready() && roomState && Math.abs(p.time() - expected()) < 1) return;
+      clearTimeout(seekTimer);
+      seekTimer = setTimeout(function () { sendControl('seek', true); }, 150);   // coalesce scrubbing
+    }
+    // Bug 8: a ratechange that just lands on the room rate (nudge restore) is not a user change.
+    function onRateChange(p) {
+      if (nudging || (roomState && Math.abs(p.rate() - (roomState.rate || 1)) < 0.001)) return;
+      sendControl('rate');
     }
 
     // file events
     video.addEventListener('play', function () { sendControl('play'); });
     video.addEventListener('pause', function () { if (!video.ended) sendControl('pause'); });
-    video.addEventListener('seeked', function () { sendControl('seek'); });
-    video.addEventListener('ratechange', function () { if (!nudging) sendControl('rate'); });
+    video.addEventListener('seeking', onUserSeeking);
+    video.addEventListener('ratechange', function () { onRateChange(filePlayer); });
     video.addEventListener('loadedmetadata', function () {
       if (mode !== 'file') return;
       checkFileMatch();
@@ -168,12 +185,21 @@
       var t = video.currentTime, ahead = 0, r = video.buffered;
       for (var i = 0; i < r.length; i++) if (r.start(i) <= t + 0.5 && r.end(i) > t) ahead = r.end(i) - t;
       lastAhead = ahead;
-      b.textContent = 'Buffered ahead: ' + Math.round(ahead) + 's' + (bufPaused ? ' — buffering, room paused…' : ahead < 5 && !video.paused ? ' (loading…)' : '');
+      b.textContent = 'Buffered ahead: ' + Math.round(ahead) + 's' + (bufPaused ? ' — buffering, room paused…' : Date.now() < bufCatchUpUntil ? ' — catching up…' : ahead < 5 && !video.paused ? ' (loading…)' : '');
       b.classList.remove('hidden');
       // v2.2 buffering auto-pause/resume: keep the room together instead of stuttering
       var dur = video.duration, nearEnd = dur && isFinite(dur) && t + ahead >= dur - 0.5;
-      if (!bufPaused && roomState && roomState.playing && ahead < 2 && !nearEnd && video.readyState >= 1) {
-        bufPaused = true; send({ type: 'control', action: 'pause', t: t, rate: video.playbackRate });
+      if (bufPaused && Date.now() - bufPausedAt > 15000) {
+        bufPaused = false; bufCatchUpUntil = Date.now() + 60000;
+        if (roomState && !roomState.playing) {
+          send({ type: 'control', action: 'play', t: video.currentTime, rate: video.playbackRate });
+          roomState = { playing: true, t: video.currentTime, rate: video.playbackRate, at: serverNow() };
+          suppress(400); filePlayer.play();
+        }
+      } else if (!bufPaused && Date.now() < bufCatchUpUntil) {
+        if (ahead >= 8 || nearEnd) bufCatchUpUntil = 0;
+      } else if (!bufPaused && roomState && roomState.playing && ahead < 2 && !nearEnd && video.readyState >= 1 && !video.seeking) {
+        bufPaused = true; bufPausedAt = Date.now(); send({ type: 'control', action: 'pause', t: t, rate: video.playbackRate });
         roomState = { playing: false, t: t, rate: video.playbackRate, at: serverNow() };
         suppress(400); video.pause(); toast('Buffering… paused the room for you');
         send({ type: 'chat', text: '⏳ Buffering for ' + myName + '…' });
@@ -185,7 +211,7 @@
         }
       }
     }, 1000);
-    var lastAhead = 0, bufPaused = false;
+    var lastAhead = 0, bufPaused = false, bufPausedAt = 0, bufCatchUpUntil = 0;
     function bufAhead() { return viewing ? Math.round(lastAhead * 10) / 10 : undefined; }
     video.addEventListener('error', function () {
       if (!video.src) return;
@@ -223,7 +249,7 @@
               else if (e.data === 5 && roomState) applyState(roomState);
               ytLastT = yt.getCurrentTime(); ytLastWall = Date.now();
             },
-            onPlaybackRateChange: function () { if (!nudging) sendControl('rate'); }
+            onPlaybackRateChange: function () { onRateChange(ytPlayer); }
           }
         });
       });
@@ -240,7 +266,8 @@
     }, 500);
 
     // ---------- v3 Movie: Mac-hosted HLS ----------
-    var hv = $('hlsVideo'), hls = null, hlsId = null, mvBufPaused = false, mvAhead = 0;
+    var hv = $('hlsVideo'), hls = null, hlsId = null, mvBufPaused = false, mvAhead = 0, mvBufPausedAt = 0, mvCatchUpUntil = 0;
+    var BUF_WATCHDOG = 15000;
     var mvStats = { loadAt: 0, ttff: undefined, seekAt: 0, seekMs: undefined, stalls: 0 };
     var IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     var moviePlayer = {
@@ -250,6 +277,7 @@
       play: function () { var p = hv.play(); if (p && p.catch) p.catch(function () { toast('Tap play to join playback.'); }); },
       pause: function () { hv.pause(); },
       seek: function (t) { mvStats.seekAt = performance.now(); hv.currentTime = t; },
+      seeking: function () { return hv.seeking; },
       rate: function (r) { if (r == null) return hv.playbackRate; hv.playbackRate = r; },
       duration: function () { return hv.duration; }
     };
@@ -259,8 +287,8 @@
     function apiBase() { return '/api/rooms/' + ROOM; }
     hv.addEventListener('play', function () { if (mode === 'movie') sendControl('play'); });
     hv.addEventListener('pause', function () { if (mode === 'movie' && !hv.ended) sendControl('pause'); });
-    hv.addEventListener('seeked', function () { if (mode === 'movie') sendControl('seek'); });
-    hv.addEventListener('ratechange', function () { if (mode === 'movie' && !nudging) sendControl('rate'); });
+    hv.addEventListener('seeking', function () { if (mode === 'movie') onUserSeeking(); });
+    hv.addEventListener('ratechange', function () { if (mode === 'movie') onRateChange(moviePlayer); });
     hv.addEventListener('loadedmetadata', function () {
       // late join: jump to where the room is before playing (e.g. joins at 1:20:00)
       if (mode === 'movie' && roomState && roomMedia && roomMedia.kind === 'hls' && roomMedia.id === hlsId) applyState(roomState);
@@ -278,7 +306,7 @@
     function destroyHls() {
       if (hls) { try { hls.destroy(); } catch (e) {} hls = null; }
       try { hv.pause(); hv.removeAttribute('src'); hv.load(); } catch (e) {}
-      hlsId = null; mvBufPaused = false; $('qBadge').classList.add('hidden');
+      hlsId = null; mvBufPaused = false; mvCatchUpUntil = 0; $('qBadge').classList.add('hidden');
       var q = $('qSelect'); q.classList.add('hidden'); q.length = 1;
     }
     function loadHls(m) {
@@ -334,8 +362,18 @@
       for (var i = 0; i < r.length; i++) if (r.start(i) <= t + 0.5 && r.end(i) > t) ahead = r.end(i) - t;
       mvAhead = ahead;
       var dur = hv.duration, nearEnd = dur && isFinite(dur) && t + ahead >= dur - 0.5;
-      if (!mvBufPaused && roomState && roomState.playing && ahead < 2 && !nearEnd && !hv.seeking) {
-        mvBufPaused = true; send({ type: 'control', action: 'pause', t: t, rate: hv.playbackRate });
+      if (mvBufPaused && Date.now() - mvBufPausedAt > BUF_WATCHDOG) {
+        // Bug 6: never hold the room for one slow member forever; let the room go on and catch up.
+        mvBufPaused = false; mvCatchUpUntil = Date.now() + 60000; mvStatus('Catching up…');
+        if (roomState && !roomState.playing) {
+          send({ type: 'control', action: 'play', t: hv.currentTime, rate: hv.playbackRate });
+          roomState = { playing: true, t: hv.currentTime, rate: hv.playbackRate, at: serverNow() };
+          suppress(400); moviePlayer.play();
+        }
+      } else if (!mvBufPaused && Date.now() < mvCatchUpUntil) {
+        if (ahead >= 8 || nearEnd) { mvCatchUpUntil = 0; mvStatus(''); }
+      } else if (!mvBufPaused && roomState && roomState.playing && ahead < 2 && !nearEnd && !hv.seeking) {
+        mvBufPaused = true; mvBufPausedAt = Date.now(); send({ type: 'control', action: 'pause', t: t, rate: hv.playbackRate });
         roomState = { playing: false, t: t, rate: hv.playbackRate, at: serverNow() };
         suppress(400); hv.pause(); mvStatus('Buffering… paused the room for you');
         send({ type: 'chat', text: '⏳ Buffering for ' + myName + '…' });
@@ -806,12 +844,13 @@
       if (p && p.ready()) {
         var t = p.time(), pl = p.playing();
         var sm = mvSample(); send({ type: 'position', t: t, playing: pl, buf: mode === 'movie' ? sm.buf : bufAhead(), timeToFirstFrameMs: sm.timeToFirstFrameMs, seekToPlayMs: sm.seekToPlayMs, stallCount: sm.stallCount });
-        if (roomState && roomState.playing && pl && !suppressed()) {
+        var seekingNow = (p.seeking && p.seeking()) || Date.now() - userSeekAt < 3000;
+        if (roomState && roomState.playing && pl && !suppressed() && !seekingNow && !nudging) {
           var exp = expected(), d = t - exp, base = roomState.rate || 1;
           if (Math.abs(d) > 0.5) { suppress(400); p.seek(exp); }
           else if (Math.abs(d) > 0.15) {
             nudging = true; p.rate(base * (d > 0 ? 0.95 : 1.05));
-            setTimeout(function () { try { p.rate(base); } catch (e) {} setTimeout(function () { nudging = false; }, 200); }, Math.min(1800, Math.abs(d) / 0.05 * 1000));
+            setTimeout(function () { try { p.rate(base); } catch (e) {} setTimeout(function () { nudging = false; }, 200); }, Math.min(1600, Math.abs(d) / 0.05 * 1000));
           }
         }
       }
@@ -969,14 +1008,18 @@
     setInterval(function () { bestRtt *= 1.2; ping(); }, 15000);
 
     // ---------- WebSocket ----------
-    var reconnTimer = null;
+    var reconnTimer = null, connTimer = null, CONNECT_TIMEOUT = 9000;
     function connect() {
-      clearTimeout(reconnTimer);
+      if (ended) return;
+      clearTimeout(reconnTimer); clearTimeout(connTimer);
+      if (ws && ws.readyState < 2) { var old = ws; ws = null; old.onclose = old.onerror = old.onmessage = null; try { old.close(); } catch (e) {} }
       var st = $('connStatus'); st.textContent = 'Connecting…'; st.className = 'conn';
+      // Bug 3: a stalled handshake never fires onclose by itself; give up and retry with backoff.
+      connTimer = setTimeout(function () { if (ws && ws.readyState === 0) { var w = ws; try { w.close(); } catch (e) {} if (w.onclose) w.onclose.call(w); } }, CONNECT_TIMEOUT);
       ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws');
       ws.binaryType = 'arraybuffer';
       ws.onopen = function () {
-        retry = 0; st.textContent = 'Connected'; st.className = 'conn on';
+        clearTimeout(connTimer); retry = 0; st.textContent = 'Connected'; st.className = 'conn on';
         send({ type: 'join', room: ROOM, name: myName });
         bestRtt = Infinity; for (var i = 0; i < 5; i++) setTimeout(ping, i * 150);
       };
@@ -1026,8 +1069,9 @@
       };
       ws.onclose = function () {
         if (this !== ws || ended) return;
+        clearTimeout(connTimer); this.onclose = null;
         st.textContent = 'Reconnecting…'; st.className = 'conn off';
-        var delay = Math.min(10000, 500 * Math.pow(2, retry++));
+        var delay = Math.min(10000, 500 * Math.pow(2, retry++)) * (0.8 + Math.random() * 0.4);
         reconnTimer = setTimeout(connect, delay);
       };
       ws.onerror = function () { try { ws.close(); } catch (e) {} };
@@ -1093,8 +1137,9 @@
     window.addEventListener('pageshow', function (e) { if (e.persisted && !ended) location.reload(); });
     function memberName(id) { for (var i = 0; i < members.length; i++) if (members[i].id === id) return members[i].name; return 'Someone'; }
     document.addEventListener('visibilitychange', function () {
-      if (document.visibilityState === 'visible') { if (!ws || ws.readyState > 1) connect(); else ping(); }
+      if (document.visibilityState === 'visible') { if (!ws || ws.readyState > 1) { retry = 0; connect(); } else ping(); }
     });
+    window.addEventListener('online', function () { if (!ended && (!ws || ws.readyState !== 1)) { retry = 0; connect(); } });
     updCine();
     renderSections();
     connect();
