@@ -589,7 +589,7 @@
         tabFill(true); $('tabFillBtn').classList.remove('hidden');
         if (!stream.getAudioTracks().length) { toast('No sound is being shared. Stop, share again and switch on "Share tab audio".', 8000); tabStatus('⚠ No sound: stop and share again with "Share tab audio" on.'); }
         tv.srcObject = stream; tv.muted = true; tv.play().catch(function () {});
-        $('tabShareBtn').classList.add('hidden'); $('tabStopBtn').classList.remove('hidden'); $('tabViewer').classList.add('hidden');
+        $('tabShareBtn').classList.add('hidden'); $('tabStopBtn').classList.remove('hidden'); $('tabViewer').classList.add('hidden'); $('tabShareHint').classList.add('hidden');
         $('siteUrl').value = '';
         tabStatus('Sharing your tab. The Mac stays silent. Keep this Mac awake with the lid open (tip: run caffeinate -d in Terminal).');
         if (!stream.getAudioTracks().length) tabStatus('⚠ No sound is being shared: stop, share again and switch on "Share tab audio".');
@@ -640,7 +640,7 @@
       Object.keys(tabPcs).forEach(closeHostPc);
       if (!quiet) send({ type: 'tab-share', live: false });
       tv.srcObject = null; clearTimeout(extTimer); $('tabExtNote').classList.add('hidden');
-      $('tabStopBtn').classList.add('hidden'); if (canCapture) $('tabShareBtn').classList.remove('hidden');
+      $('tabStopBtn').classList.add('hidden'); if (canCapture) { $('tabShareBtn').classList.remove('hidden'); $('tabShareHint').classList.remove('hidden'); }
       if (tabLock) { tabLock.release().catch(function () {}); tabLock = null; }
       tabFill(false); $('tabFillBtn').classList.add('hidden');
       tabStatus('Tab sharing stopped.'); renderLink();
@@ -704,19 +704,28 @@
     // ---------- Watch Together on a Site (no screen sharing) ----------
     // Every member plays the movie page in their own Chrome tab; the extension drives it from room state,
     // and its play/pause/seek events become room controls (same code path as the Share Tab host).
+    // Never overwrite the link box while someone is typing in it.
+    function setLinkBox(v) { var i = $('siteUrl'); if (document.activeElement !== i) i.value = v; }
+    var linkEditing = false;
+    var TOUCH = matchMedia('(pointer:coarse)').matches && !matchMedia('(pointer:fine)').matches;
+    $('siteChangeBtn').onclick = function () { linkEditing = true; renderSite(); $('siteUrl').value = ''; $('siteUrl').focus(); };
     function siteOn() { return !!(roomMedia && roomMedia.kind === 'site'); }
     function renderSite() {
       var on = siteOn();
       $('siteActive').classList.toggle('hidden', !on);
-      if (!on) return;
+      // One primary action once a site is active: the form hides behind Change Link.
+      $('linkForm').classList.toggle('hidden', on && !linkEditing);
+      if (!on) { linkEditing = false; return; }
       $('siteName').textContent = roomMedia.name || roomMedia.url;
-      $('siteExtNote').classList.toggle('hidden', extOk);
+      // Phones can never install the extension: never tell them to.
+      $('siteExtNote').classList.toggle('hidden', extOk || TOUCH);
+      $('sitePhoneNote').classList.toggle('hidden', !TOUCH);
       var fresh = Date.now() - tabPos.rx < 4000;
       $('siteSyncState').textContent = !extOk ? '' : fresh ? '✓ Your movie tab is in sync.' : 'Start the movie in its tab once so the extension finds it.';
     }
     function onSiteMedia(m) {
       setMode('tab');
-      $('siteUrl').value = m.url;
+      setLinkBox(m.url);
       tabPos = { t: 0, playing: false, rx: 0 }; tabDur = 0;
       renderSite();
       if (extOk) tabApplyState(roomState);
@@ -734,6 +743,7 @@
         chosen = true; if (mode !== 'youtube') setMode('youtube'); ytLoad(id); return;
       }
       if (tabStream) stopTab();
+      linkEditing = false;
       send({ type: 'media', kind: 'site', url: link.url });
     };
     $('siteOpenBtn').onclick = function () { if (siteOn()) window.open(roomMedia.url, '_blank', 'noopener'); };
@@ -869,9 +879,11 @@
       $('movieBox').classList.toggle('hidden', mode !== 'movie'); $('streamCtl').classList.toggle('hidden', mode !== 'movie');
       $('fileBox').classList.toggle('hidden', mode !== 'file' || !video.getAttribute('src')); $('fileCtl').classList.toggle('hidden', mode !== 'file');
       renderLink();
-      var w = $('waitingFor'), first = members[0];
-      w.classList.toggle('hidden', !empty || !first || !me || first.id === me.id);
-      if (first) w.textContent = 'Waiting for ' + first.name + ' to pick something…';
+      // Empty room: only the big cards; tabs appear after a choice. Nobody has special authority.
+      $('room').classList.toggle('is-empty', empty);
+      var w = $('waitingFor');
+      w.classList.toggle('hidden', !empty || members.length < 2);
+      w.textContent = 'Anyone can pick a source.';
     }
     function renderLink() {
       $('ytBox').classList.toggle('hidden', mode !== 'youtube');
@@ -1075,7 +1087,7 @@
       if (m.kind === 'tab') { if (hlsId) { destroyHls(); mvStatus(''); } return onTabMedia(m); }
       if (m.kind === 'site') { if (hlsId) { destroyHls(); mvStatus(''); } return onSiteMedia(m); }
       if (m.kind !== 'hls' && hlsId) { destroyHls(); mvStatus(''); }
-      if (m.kind === 'youtube') { $('siteUrl').value = 'https://youtu.be/' + m.id; if (mode !== 'youtube') setMode('youtube'); else ytLoad(m.id); }
+      if (m.kind === 'youtube') { setLinkBox('https://youtu.be/' + m.id); if (mode !== 'youtube') setMode('youtube'); else ytLoad(m.id); }
       else if (m.kind === 'file') { if (mode !== 'file') setMode('file'); checkFileMatch(); }
       else if (m.kind === 'hls') { if (mode !== 'movie') setMode('movie'); loadHls(m); }
       else if (m.kind === 'shared') { if (m.from && (!me || m.from !== me.id)) sharedHostName = memberName(m.from); if (mode !== 'file') setMode('file'); }
@@ -1100,7 +1112,6 @@
       // Bug 3: a stalled handshake never fires onclose by itself; give up and retry with backoff.
       connTimer = setTimeout(function () { if (ws && ws.readyState === 0) { var w = ws; try { w.close(); } catch (e) {} if (w.onclose) w.onclose.call(w); } }, CONNECT_TIMEOUT);
       ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/ws');
-      ws.binaryType = 'arraybuffer';
       ws.onopen = function () {
         clearTimeout(connTimer); retry = 0; st.textContent = 'Connected'; st.className = 'conn on';
         send({ type: 'join', room: ROOM, name: myName });

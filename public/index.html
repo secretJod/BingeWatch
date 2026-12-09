@@ -122,13 +122,18 @@
       <div id="ytBox" class="playerbox hidden"><div id="ytPlayer"></div></div>
       <div id="tabBox" class="playerbox hidden"><video id="tabVideo" playsinline webkit-playsinline autoplay muted></video><div id="tabSoundHint" class="soundhint hidden">🔇 Tap for sound</div></div>
       <div class="card controls">
-        <form id="linkForm" class="row">
-          <input id="siteUrl" type="text" maxlength="2000" placeholder="Paste a link (YouTube or any video page)" inputmode="url" autocomplete="off" aria-label="Video link">
-          <button id="linkBtn" class="btn primary">Watch Together</button>
+        <form id="linkForm">
+          <label for="siteUrl" class="label">Video link <span class="muted">YouTube or any video page</span></label>
+          <div class="row link-row">
+            <input id="siteUrl" type="text" maxlength="2000" placeholder="Paste a link" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button id="linkBtn" class="btn primary">Watch Together</button>
+          </div>
+          <p class="hint">Others need the link page open in their own tab; play, pause and seek here stay in sync.</p>
         </form>
         <div id="siteActive" class="hidden">
           <p class="status">Everyone plays <b id="siteName"></b> in their own tab; play, pause and seek stay in sync. <span id="siteSyncState"></span></p>
-          <div class="row wrap"><button id="siteOpenBtn" class="btn primary">Open the Video Page</button></div>
+          <div class="row wrap"><button id="siteOpenBtn" class="btn primary">Open the Video Page</button><button id="siteChangeBtn" class="btn ghost">Change Link</button></div>
+          <p id="sitePhoneNote" class="hint hidden">Open the video page; play, pause and seek here stay in sync.</p>
           <p id="siteExtNote" class="warn hidden">Install the BingeWatch Tab Control extension (Chrome on a computer) to stay in sync. <a href="https://github.com/secretJod/BingeWatch#link" target="_blank" rel="noopener">How to Install</a></p>
         </div>
         <div id="tabViewer" class="hidden">
@@ -152,7 +157,7 @@
             <button id="tabStopBtn" class="btn hidden"><svg class="ic"><use href="#i-stop"/></svg>Stop Sharing</button>
             <button id="tabFillBtn" class="btn hidden" aria-pressed="true">Showing Only the Video</button>
           </div>
-          <p class="hint">Works on any site, even without the extension; the picture comes from your computer.</p>
+          <p id="tabShareHint" class="hint">Share video from your computer without the extension.</p>
         </div>
         <p id="tabStatus" class="status"></p>
         <p id="tabExtNote" class="warn hidden">Install the BingeWatch Tab Control extension so others can control playback. <a href="https://github.com/secretJod/BingeWatch#link" target="_blank" rel="noopener">How to Install</a></p>
@@ -160,12 +165,8 @@
     </div>
 
     <div class="pane hidden" data-pane="other" id="pane-other" role="tabpanel" aria-labelledby="tab-other">
-      <div class="card explain">
-        <div class="explain-icon"><svg class="ic"><use href="#i-tv"/></svg></div>
-        <h3>Watching on Netflix, Prime Video or another app?</h3>
-        <p>Open the same title, pause at the same point, tap <b>Start Countdown</b> and press play at GO.</p>
-      </div>
       <div class="card controls">
+        <p class="status">Open the same title in Netflix, Prime Video or any app, pause at the same point, then press play at GO.</p>
         <button id="cdBtn" class="btn primary big"><svg class="ic"><use href="#i-timer"/></svg>Start Countdown</button>
         <p class="label">Drifted apart? Send your playback time</p>
         <div class="row">

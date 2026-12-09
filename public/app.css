@@ -133,7 +133,6 @@ select{width:auto;appearance:none;-webkit-appearance:none;padding-right:14px;cur
 .maclist{list-style:none;padding:4px;margin:var(--s3) 0;max-height:260px;overflow:auto;background:var(--surface2);border-radius:var(--r-sm)}
 .maclist li button{width:100%;justify-content:flex-start;text-align:left;margin:2px 0;background:transparent;border-color:transparent;font-weight:500;white-space:normal;overflow-wrap:anywhere;height:auto;min-height:var(--tap);padding-top:8px;padding-bottom:8px}
 .maclist li button:hover{background:var(--surface3)}
-.maclist li.hint{padding:var(--s4);text-align:center;margin:0}
 
 /* other apps */
 .explain{text-align:center;padding:var(--s5) var(--s4)}
@@ -257,5 +256,8 @@ select{width:auto;appearance:none;-webkit-appearance:none;padding-right:14px;cur
 .pick-btn:hover{background:var(--surface3);border-color:var(--accent)}
 .pick-btn .ic{width:30px;height:30px;color:var(--accent2)}
 .pick-btn b,.pick-btn small{display:block}.pick-btn small{color:var(--muted);font-size:var(--fs-sm);margin-top:2px}
+#room.is-empty .tabs{display:none}
+.label .muted{font-weight:400;color:var(--muted);margin-left:6px}
+@media (max-width:600px){.link-row{flex-direction:column}.link-row .btn{width:100%}}
 @media (max-width:600px){.pick-grid{grid-template-columns:1fr}.pick-btn{flex-direction:row;min-height:64px;justify-content:flex-start;text-align:left;gap:var(--s3)}}
 .warn a{color:var(--accent2)}
