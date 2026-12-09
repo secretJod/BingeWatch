@@ -215,7 +215,11 @@ select{width:auto;appearance:none;-webkit-appearance:none;padding-right:14px;cur
 
 /* ===== cinema: short landscape screens or element fullscreen (class set by JS) ===== */
 #room.cine{display:block;position:relative;height:100vh;height:100dvh;overflow:hidden;background:#000}
-#room.cine .topbar,#room.cine .tabs,#room.cine .members,#room.cine .hint,#room.cine .sheet-grip{display:none}
+#room.cine .topbar,#room.cine .members,#room.cine .sheet-grip{display:none}
+/* source navigation and setup hints stay reachable until a player is active */
+#room.cine.has-player .tabs,#room.cine.has-player .hint{display:none}
+#room.cine:not(.has-player) .playerbox{display:none}
+#room.cine:not(.has-player) .stage{padding-top:calc(8px + var(--sat, 0px))}
 #room.cine .stage{height:100%;padding:0;overflow-y:auto;gap:0}
 #room.cine .card{background:transparent;border:0;padding:0}
 #room.cine .controls{margin:8px calc(12px + var(--sal))}

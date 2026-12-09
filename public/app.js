@@ -223,10 +223,25 @@
     });
 
     // YouTube
-    function ytId(u) {
-      u = u.trim(); if (/^[\w-]{11}$/.test(u)) return u;
-      var m = u.match(/(?:youtu\.be\/|v=|\/embed\/|\/shorts\/|\/live\/)([\w-]{11})/); return m ? m[1] : null;
+    // Link parsing: a bare 11-char ID, or a URL on a YouTube host. Other hosts never route to YouTube.
+    var YT_HOSTS = /^(?:(?:www|m|music)\.)?youtube(?:-nocookie)?\.com$/i;
+    function parseLink(u) {
+      u = (u || '').trim(); if (!u) return null;
+      if (/^[\w-]{11}$/.test(u)) return { yt: u };
+      var url;
+      try { url = new URL(/^[a-z][a-z\d+.-]*:/i.test(u) ? u : 'https://' + u); } catch (e) { return null; }
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+      var host = url.hostname.toLowerCase(), id = null, m;
+      if (host === 'youtu.be' || host === 'www.youtu.be') id = url.pathname.split('/')[1] || null;
+      else if (YT_HOSTS.test(host)) {
+        if (url.pathname === '/watch') id = url.searchParams.get('v');
+        else if ((m = url.pathname.match(/^\/(?:embed|shorts|live|v)\/([^/?#]+)/))) id = m[1];
+      }
+      if (id && /^[\w-]{11}$/.test(id)) return { yt: id };
+      if (!/\./.test(host) && host !== 'localhost') return null;
+      return { url: url.href };
     }
+    function ytId(u) { var r = parseLink(u); return r && r.yt ? r.yt : null; }
     function loadYtApi(cb) {
       if (window.YT && window.YT.Player) return cb();
       ytPending = cb;
@@ -685,15 +700,17 @@
     // One link box: a YouTube link plays in the YouTube player, any other page syncs through the extension.
     $('linkForm').onsubmit = function (e) {
       e.preventDefault();
-      var u = $('siteUrl').value.trim(), id = ytId(u);
+      var link = parseLink($('siteUrl').value), id = link && link.yt;
+      if (!link || (link.url && link.url.length > 2000)) return toast('Paste a full video link, like https://youtu.be/… or a page link.');
+      // Validate the connection before stopping a share or changing playback.
+      if (!ws || ws.readyState !== 1) return toast('Wait for the room to reconnect.');
       if (id) {
         if (tabStream) stopTab();
         send({ type: 'media', kind: 'youtube', id: id, name: 'YouTube ' + id, duration: 0 });
         chosen = true; if (mode !== 'youtube') setMode('youtube'); ytLoad(id); return;
       }
-      if (!/^https?:\/\//i.test(u) || u.length > 2000) return toast('Paste a full link (https://…).');
       if (tabStream) stopTab();
-      send({ type: 'media', kind: 'site', url: u });
+      send({ type: 'media', kind: 'site', url: link.url });
     };
     $('siteOpenBtn').onclick = function () { if (siteOn()) window.open(roomMedia.url, '_blank', 'noopener'); };
     // Drift check, like the HLS player: seek when the movie tab is more than 1.5 s off the room.
@@ -814,6 +831,10 @@
     var chosen = false;
     function renderSections() {
       var empty = !roomMedia && !chosen, sec = empty ? 'empty' : SECTION[mode];
+      // Cinema hides navigation only once a player is really showing something.
+      var playing = !!roomMedia && ((mode === 'movie' && !!hlsId) || (mode === 'file' && !!video.src) || mode === 'youtube' ||
+        (mode === 'tab' && (roomMedia.kind === 'tab' || !!tabStream)));
+      $('room').classList.toggle('has-player', playing);
       document.querySelectorAll('.tab').forEach(function (b) { b.classList.toggle('active', b.dataset.section === sec); });
       document.querySelectorAll('.pane').forEach(function (p) { p.classList.toggle('hidden', p.dataset.pane !== sec); });
       $('movieBox').classList.toggle('hidden', mode !== 'movie'); $('streamCtl').classList.toggle('hidden', mode !== 'movie');
@@ -901,8 +922,10 @@
     function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement || null; }
     function isCine() { return roomEl.classList.contains('cine'); }
     function isMobile() { return isCine() || mqSheet.matches; }
+    var cineDismissed = false;   // landscape cinema left with the exit button (no fullscreen involved)
     function updCine() {
-      var on = mqShort.matches || fsEl() === roomEl;
+      if (!mqShort.matches) cineDismissed = false;
+      var on = (mqShort.matches && !cineDismissed) || fsEl() === roomEl;
       roomEl.classList.toggle('cine', on);
       if (!on) { roomEl.classList.remove('show-react'); }
       if (!isMobile()) { chatPanel.classList.remove('open'); unread = 0; updUnread(); }
@@ -921,6 +944,9 @@
     // Cinema: element fullscreen on the whole room (video + overlays) where supported; iPhone falls back to native video fullscreen.
     function enterCinema() {
       if (fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
+      // Cinema from landscape alone: the exit button leaves it without asking for fullscreen.
+      if (isCine()) { cineDismissed = true; updCine(); return; }
+      if (mqShort.matches && cineDismissed) { cineDismissed = false; updCine(); return; }
       var req = roomEl.requestFullscreen || roomEl.webkitRequestFullscreen;
       if (req) {
         try {
@@ -1001,7 +1027,12 @@
       if (wasTab && (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== m.id)) endTabView('The tab share has ended.');
       if (tabStream && (!roomMedia || roomMedia.kind !== 'tab' || roomMedia.id !== me.id)) stopTab(true);
       renderSite();
-      if (!roomMedia) return renderSections();
+      if (!roomMedia) {
+        if (hlsId) { destroyHls(); mvStatus(''); }
+        try { if (yt && yt.stopVideo) yt.stopVideo(); } catch (e) {}
+        if (viewing) onSharedFile({ fileId: null });
+        return renderSections();
+      }
       if (m.kind === 'tab') { if (hlsId) { destroyHls(); mvStatus(''); } return onTabMedia(m); }
       if (m.kind === 'site') { if (hlsId) { destroyHls(); mvStatus(''); } return onSiteMedia(m); }
       if (m.kind !== 'hls' && hlsId) { destroyHls(); mvStatus(''); }
@@ -1049,7 +1080,10 @@
             $('chatLog').innerHTML = ''; (m.chat || []).forEach(function (c) { addChat(c); });
             addChat('You joined as ' + me.name, true);
             if (m.state) roomState = m.state;   // before media so HLS late-join starts at the room position
+            // Reconcile media on every welcome, including none (a stop we missed while disconnected).
+            // A tab host whose share was ended by the drop re-announces it below instead.
             if (m.media) onMedia(m.media);
+            else if (!tabStream) onMedia({ kind: 'none' });
             if (m.state) applyState(roomState);
             if (m.shared && m.shared.fileId) onSharedFile(m.shared);
             else if (viewing) onSharedFile({ fileId: null });
